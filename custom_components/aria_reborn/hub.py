@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 import logging
@@ -125,6 +126,7 @@ class AriaHub:
         self._store = profile_store(hass, entry.entry_id)
         self._last_weights: dict[str, dict[str, Any]] = {}
         self._dirty = False
+        self._checkin_waiters: list[tuple[str, asyncio.Future[str]]] = []
 
     async def async_load(self) -> None:
         """Load stored profile weights."""
@@ -195,6 +197,27 @@ class AriaHub:
         if is_new:
             _LOGGER.info("Discovered new Aria scale %s", mac)
             async_dispatcher_send(self.hass, SIGNAL_NEW_SCALE, mac)
+        suffix = mac.replace(":", "")[-6:]
+        for wanted, future in self._checkin_waiters:
+            if wanted == suffix and not future.done():
+                future.set_result(mac)
+
+    async def async_wait_for_scale(self, mac_suffix: str, timeout: float) -> str | None:
+        """Wait for a scale whose MAC ends in ``mac_suffix`` to check in.
+
+        Scales name their setup network after the last 6 hex digits of their
+        MAC address ("Aria 0A1B2C"), which is all we know while pairing.
+        """
+        future: asyncio.Future[str] = self.hass.loop.create_future()
+        waiter = (mac_suffix.lower(), future)
+        self._checkin_waiters.append(waiter)
+        try:
+            async with asyncio.timeout(timeout):
+                return await future
+        except TimeoutError:
+            return None
+        finally:
+            self._checkin_waiters.remove(waiter)
 
     @callback
     def async_handle_upload(self, request: UploadRequest) -> bytes:

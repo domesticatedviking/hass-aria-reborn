@@ -1,0 +1,57 @@
+"""Client for the Aria Bridge add-on's local API."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import aiohttp
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .const import BRIDGE_URL
+
+PAIRING_BUSY_STATES = ("searching", "joining", "sending")
+PAIRING_FINISHED_STATES = ("done", "error", "cancelled")
+
+
+class BridgeUnavailable(Exception):
+    """The Aria Bridge add-on is not installed or not running."""
+
+
+class BridgeClient:
+    """Talks to the Aria Bridge add-on."""
+
+    def __init__(self, hass: HomeAssistant, url: str = BRIDGE_URL) -> None:
+        """Initialize the client."""
+        self._session = async_get_clientsession(hass)
+        self._url = url.rstrip("/")
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        try:
+            async with self._session.request(
+                method, self._url + path, timeout=aiohttp.ClientTimeout(total=10), **kwargs
+            ) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status >= 400:
+                    raise BridgeUnavailable(data.get("error", f"HTTP {resp.status}"))
+                return data
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise BridgeUnavailable(str(err) or err.__class__.__name__) from err
+
+    async def status(self) -> dict[str, Any]:
+        """Return the bridge's network and pairing status."""
+        return await self._request("GET", "/status")
+
+    async def pair(
+        self, ssid: str | None = None, password: str | None = None, timeout: int = 120
+    ) -> dict[str, Any]:
+        """Start pairing a scale. Without an ssid, the bridge's own network is used."""
+        body: dict[str, Any] = {"timeout": timeout}
+        if ssid is not None:
+            body["ssid"] = ssid
+            body["password"] = password or ""
+        return await self._request("POST", "/pair", json=body)
+
+    async def cancel(self) -> dict[str, Any]:
+        """Stop a pairing attempt."""
+        return await self._request("POST", "/pair/cancel")

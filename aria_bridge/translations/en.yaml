@@ -1,0 +1,25 @@
+configuration:
+  ssid:
+    name: Network name
+    description: Name of the Wi-Fi network the scale joins. Only the scale uses it.
+  password:
+    name: Network password
+    description: Leave empty to use a generated password. You never need to type it; pairing sends it to the scale for you.
+  country:
+    name: Country code
+    description: Two-letter code of the country you're in (for example US, GB, DE). Sets the legal Wi-Fi channels and power.
+  channel:
+    name: Channel
+    description: 2.4 GHz channel, 1-13. 1, 6 and 11 usually work best.
+  interface:
+    name: Wi-Fi adapter
+    description: Adapter that runs the scale's network. wlan0 is the Raspberry Pi's built-in Wi-Fi; USB adapters are usually wlan1.
+  pairing_interface:
+    name: Second Wi-Fi adapter for pairing (optional)
+    description: With a second adapter, the scale's network stays up while pairing. Leave empty to use the same adapter.
+  wpa_compatibility:
+    name: WPA compatibility mode
+    description: Also allow older WPA (TKIP) encryption. Turn on only if the scale can't join the network.
+  home_assistant_url:
+    name: Home Assistant address
+    description: Where to forward the scale's data. The default works unless Home Assistant uses HTTPS directly; then use https://127.0.0.1:8123.

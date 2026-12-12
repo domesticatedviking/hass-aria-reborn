@@ -16,13 +16,52 @@
   "options": {
     "step": {
       "init": {
+        "title": "Fitbit Aria Reborn",
+        "menu_options": {
+          "units": "Display units",
+          "pair": "Pair a scale"
+        }
+      },
+      "units": {
+        "title": "Display units",
         "data": {
           "scale_unit": "Units shown on the scale"
         },
         "data_description": {
           "scale_unit": "The scale picks this up on its next upload."
         }
+      },
+      "pair": {
+        "title": "Pair a scale",
+        "description": "Choose the Wi-Fi network the scale should use. The Aria Bridge network ({bridge_ssid}) is recommended: it needs no other network setup.",
+        "data": {
+          "pair_target": "Network",
+          "ssid": "Network name",
+          "password": "Password"
+        },
+        "data_description": {
+          "ssid": "Only for another network. It must be 2.4 GHz with WPA/WPA2 or no password.",
+          "password": "Only for another network. Leave empty for an open network."
+        }
+      },
+      "pair_ready": {
+        "title": "Put the scale in setup mode",
+        "description": "1. Take one battery out of the scale and wait 10 seconds.\n2. Put the battery back. The display shows **HI :)**, a version number, then **SETUP ACTIVE**.\n3. If it shows a weight or an error instead, step on the scale once; that makes it forget its old Wi-Fi settings.\n\nWhen the scale shows **SETUP ACTIVE**, select **Submit**. Home Assistant will find the scale and connect it to **{network}**. This takes up to two minutes."
       }
+    },
+    "progress": {
+      "pairing": "Looking for the scale's setup network and connecting it to **{network}**. Keep the scale showing SETUP ACTIVE; if it turns off, step on it."
+    },
+    "error": {
+      "ssid_required": "Enter the network name."
+    },
+    "abort": {
+      "bridge_not_found": "The Aria Bridge add-on isn't running. Install and start it from Settings > Add-ons (see the README), or use the laptop script in the repository's tools folder to pair the scale.",
+      "pairing_busy": "A scale is already being paired. Wait for it to finish and try again.",
+      "paired": "{scale} is connected to {network} and has checked in with Home Assistant. Step on it to record a weigh-in.",
+      "paired_no_checkin": "{scale} accepted the settings for {network}, but hasn't checked in yet. Step on the scale; if no weigh-in appears within a few minutes, check the Aria Bridge add-on log and try pairing again.",
+      "paired_other_network": "{scale} accepted the settings for {network}. It will reach Home Assistant only if www.fitbit.com is redirected on that network (see the README).",
+      "pair_failed": "Pairing didn't finish: {message}\n\nThe scale is safe to retry: take out a battery, put it back, and pair again."
     }
   },
   "selector": {
@@ -37,6 +76,12 @@
       "options": {
         "female": "Female",
         "male": "Male"
+      }
+    },
+    "pair_target": {
+      "options": {
+        "bridge": "Aria Bridge network (recommended)",
+        "other": "Another Wi-Fi network"
       }
     }
   },

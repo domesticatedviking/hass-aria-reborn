@@ -1,0 +1,38 @@
+name: Aria Bridge
+version: "0.1.0"
+slug: aria_bridge
+description: A private Wi-Fi network for the Fitbit Aria scale, with one-click pairing from Home Assistant
+url: https://github.com/domesticatedviking/hass-aria-reborn
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+startup: services
+boot: auto
+# The add-on runs its own Wi-Fi access point, so it needs the host's network
+# and permission to configure the Wi-Fi adapter.
+host_network: true
+host_dbus: true
+apparmor: false
+privileged:
+  - NET_ADMIN
+  - NET_RAW
+options:
+  ssid: AriaBridge
+  password: ""
+  country: US
+  channel: 6
+  interface: wlan0
+  pairing_interface: ""
+  wpa_compatibility: false
+  home_assistant_url: http://127.0.0.1:8123
+schema:
+  ssid: str
+  password: password?
+  country: match(^[A-Z]{2}$)
+  channel: int(1,13)
+  interface: str
+  pairing_interface: str?
+  wpa_compatibility: bool
+  home_assistant_url: url

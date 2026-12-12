@@ -19,7 +19,9 @@ uploads to you instead.
 - An `aria_reborn_measurement` event for every weigh-in, including ones the
   scale stored while it was offline
 - Lets you choose the units the scale displays (kg, lb or stone)
-- A helper script to change the scale's Wi-Fi network and password
+- **Aria Bridge** add-on: a private Wi-Fi network just for the scale, with
+  one-click pairing from Home Assistant, and no router or DNS changes
+- A laptop script to change the scale's Wi-Fi network without the add-on
   ([see below](#changing-the-scales-wi-fi-network))
 
 ## Dashboard cards
@@ -37,8 +39,8 @@ The scale doesn't need Fitbit's servers to be smart. It needs something at
 1. After each weigh-in, the scale sends a small binary upload to
    `http://www.fitbit.com/scale/upload`. It uses plain HTTP with no
    certificate check, so it trusts whatever answers at that name.
-2. A DNS override on your network sends that name to a machine you control,
-   which forwards the request to Home Assistant.
+2. Either the Aria Bridge add-on's private network, or a DNS override on your
+   home network, sends that name to Home Assistant.
 3. Aria Reborn decodes the upload (weight, impedance, body fat, battery,
    timestamps) and replies the way Fitbit did: the current time, the display
    units and the list of user profiles. The scale uses those profiles to tell
@@ -63,15 +65,36 @@ folder, restart, then add the integration as above.
 
 ## Network setup
 
-> **Walkthrough for Home Assistant OS with a router that has no local DNS
-> settings** (for example Netgear Nighthawk): reserve Home Assistant's IP
-> address in the router, install the official **AdGuard Home** add-on and
-> add a DNS rewrite from `www.fitbit.com` to that address, set the router's
-> DNS server to Home Assistant's address, then install the **Aria Reborn
-> Proxy** add-on (below). Details follow.
+The scale always sends its data to `http://www.fitbit.com` on port 80, and
+its firmware has no setting to change that, so that traffic must be redirected
+to Home Assistant. There are two ways.
 
-The scale always connects to `http://www.fitbit.com/scale/...` on **port 80**.
-You need two things:
+### Option A: Aria Bridge (recommended for Home Assistant OS with Wi-Fi)
+
+If Home Assistant runs on hardware with Wi-Fi (such as a Raspberry Pi) and is
+connected by Ethernet, the **Aria Bridge** add-on uses the otherwise idle Wi-Fi
+adapter to run a private network just for the scale. It needs no router or DNS
+changes, it pairs the scale from Home Assistant, and the scale never reaches
+the internet.
+
+1. Add this repository to the add-on store:
+
+   [![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdomesticatedviking%2Fhass-aria-reborn)
+
+   Or go to **Settings → Add-ons → Add-on store → ⋮ → Repositories** and add
+   `https://github.com/domesticatedviking/hass-aria-reborn`.
+2. Install **Aria Bridge** and follow its **Documentation** tab: free up the
+   Wi-Fi adapter, set your country, start it.
+3. Pair the scale: **Settings → Devices & services → Fitbit Aria Reborn →
+   Configure → Pair a scale**.
+
+A USB Wi-Fi adapter works too, for better range, or as a second adapter so the
+network stays up during pairing.
+
+### Option B: redirect `www.fitbit.com` on your network
+
+Use this if Home Assistant has no spare Wi-Fi adapter, or doesn't run Home
+Assistant OS. You need two things:
 
 1. **A redirect for `www.fitbit.com`.** You don't need a new DNS server, just
    one override wherever the scale gets its DNS. Pick the first option that
@@ -86,20 +109,11 @@ You need two things:
      one (such as Netgear) the Internet/WAN DNS setting.
    - **No DNS at all:** if your router supports destination NAT, redirect
      the scale's outgoing port-80 traffic to your proxy.
-
-   The scale's firmware hard-codes `www.fitbit.com` and has no setting to
-   change it, so some form of redirect is required.
 2. **Something listening on port 80** that forwards `/scale/` to Home
    Assistant, which normally listens on port 8123.
 
    **Home Assistant OS:** install the **Aria Reborn Proxy** add-on from this
-   repository:
-
-   [![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdomesticatedviking%2Fhass-aria-reborn)
-
-   Or go to **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add
-   `https://github.com/domesticatedviking/hass-aria-reborn`, then install and
-   start **Aria Reborn Proxy**.
+   repository (add the repository as in option A).
 
    **Other installs:** run any reverse proxy on port 80, for example nginx:
 
@@ -160,9 +174,13 @@ weigh-ins yourself.
 
 ## Changing the scale's Wi-Fi network
 
+With the **Aria Bridge** add-on, use **Configure → Pair a scale** in the
+integration; it can also put the scale on any other Wi-Fi network. Without
+it, use the laptop script below.
+
 The scale only accepts Wi-Fi settings through its own temporary access point,
-which it opens in setup mode. Home Assistant usually can't reach that network,
-so this repo includes a small script to run from a laptop:
+which it opens in setup mode. Without Aria Bridge, Home Assistant can't reach
+that network, so this repo includes a small script to run from a laptop:
 [`tools/aria_wifi_setup.py`](tools/aria_wifi_setup.py). It needs only Python 3.
 
 1. **Set up the network redirect first** (above). When the scale joins the new

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from typing import Any
 
@@ -13,7 +14,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_NAME
+from homeassistant.const import CONF_NAME, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     DateSelector,
@@ -24,10 +25,18 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     SelectSelectorMode,
     TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 from homeassistant.util.unit_system import METRIC_SYSTEM
 import voluptuous as vol
 
+from .bridge_client import (
+    PAIRING_BUSY_STATES,
+    PAIRING_FINISHED_STATES,
+    BridgeClient,
+    BridgeUnavailable,
+)
 from .const import (
     CONF_BIRTH_DATE,
     CONF_GENDER,
@@ -43,6 +52,15 @@ from .const import (
     SUBENTRY_PROFILE,
 )
 from .protocol import USER_NAME_LENGTH
+
+# Pairing: how long to look for a scale in setup mode, and to wait for it to
+# check in afterwards.
+PAIR_SEARCH_TIMEOUT = 120
+PAIR_CHECKIN_TIMEOUT = 120
+PAIR_POLL_INTERVAL = 2
+
+CONF_PAIR_TARGET = "pair_target"
+CONF_SSID = "ssid"
 
 # Form fields; the stored values are always grams and millimetres.
 CONF_HEIGHT = "height"
@@ -93,14 +111,133 @@ class AriaRebornConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class AriaRebornOptionsFlow(OptionsFlow):
-    """Change the units shown on the scale's display."""
+    """Display units, and pairing scales through the Aria Bridge add-on."""
+
+    def __init__(self) -> None:
+        """Initialize the options flow."""
+        self._pair_ssid: str | None = None
+        self._pair_password: str | None = None
+        self._network_name = ""
+        self._pair_task: asyncio.Task[tuple[str, dict[str, str]]] | None = None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Manage the options."""
+        """Choose what to do."""
+        return self.async_show_menu(step_id="init", menu_options=["units", "pair"])
+
+    async def async_step_units(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Change the units shown on the scale's display."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
         current = self.config_entry.options.get(CONF_SCALE_UNIT, DEFAULT_SCALE_UNIT)
-        return self.async_show_form(step_id="init", data_schema=_unit_schema(current))
+        return self.async_show_form(step_id="units", data_schema=_unit_schema(current))
+
+    async def async_step_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose which network to put the scale on."""
+        try:
+            status = await BridgeClient(self.hass).status()
+        except BridgeUnavailable:
+            return self.async_abort(reason="bridge_not_found")
+        if status["pairing"]["state"] in PAIRING_BUSY_STATES:
+            return self.async_abort(reason="pairing_busy")
+        bridge_ssid = status["network"]["ssid"]
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_PAIR_TARGET] == "bridge":
+                self._pair_ssid = self._pair_password = None
+                self._network_name = bridge_ssid
+                return await self.async_step_pair_ready()
+            ssid = user_input.get(CONF_SSID, "").strip()
+            if not ssid:
+                errors[CONF_SSID] = "ssid_required"
+            else:
+                self._pair_ssid = self._network_name = ssid
+                self._pair_password = user_input.get(CONF_PASSWORD, "")
+                return await self.async_step_pair_ready()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PAIR_TARGET, default="bridge"): SelectSelector(
+                    SelectSelectorConfig(
+                        options=["bridge", "other"],
+                        translation_key=CONF_PAIR_TARGET,
+                        mode=SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Optional(CONF_SSID): TextSelector(),
+                vol.Optional(CONF_PASSWORD): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="pair",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            description_placeholders={"bridge_ssid": bridge_ssid},
+            errors=errors,
+        )
+
+    async def async_step_pair_ready(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Tell the user to put the scale in setup mode."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="pair_ready",
+                data_schema=vol.Schema({}),
+                description_placeholders={"network": self._network_name},
+            )
+        return await self.async_step_pair_progress()
+
+    async def async_step_pair_progress(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pair while showing progress."""
+        if self._pair_task is None:
+            self._pair_task = self.hass.async_create_task(self._async_pair())
+        if not self._pair_task.done():
+            return self.async_show_progress(
+                step_id="pair_progress",
+                progress_action="pairing",
+                progress_task=self._pair_task,
+                description_placeholders={"network": self._network_name},
+            )
+        return self.async_show_progress_done(next_step_id="pair_result")
+
+    async def async_step_pair_result(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show how pairing went."""
+        assert self._pair_task is not None
+        try:
+            reason, placeholders = self._pair_task.result()
+        except BridgeUnavailable as err:
+            reason, placeholders = "pair_failed", {"message": str(err)}
+        return self.async_abort(reason=reason, description_placeholders=placeholders)
+
+    async def _async_pair(self) -> tuple[str, dict[str, str]]:
+        client = BridgeClient(self.hass)
+        await client.pair(self._pair_ssid, self._pair_password, timeout=PAIR_SEARCH_TIMEOUT)
+
+        status: dict[str, Any] = {}
+        async with asyncio.timeout(PAIR_SEARCH_TIMEOUT + 60):
+            while True:
+                await asyncio.sleep(PAIR_POLL_INTERVAL)
+                status = (await client.status())["pairing"]
+                if status["state"] in PAIRING_FINISHED_STATES:
+                    break
+        if status["state"] != "done":
+            return "pair_failed", {"message": status.get("message") or status["state"]}
+
+        scale = status.get("scale") or "the scale"
+        placeholders = {"scale": scale, "network": self._network_name}
+        if self._pair_ssid is not None:
+            # On another network the scale reaches us only if DNS is set up.
+            return "paired_other_network", placeholders
+
+        hub = self.config_entry.runtime_data
+        mac = await hub.async_wait_for_scale(scale[-6:], PAIR_CHECKIN_TIMEOUT)
+        return ("paired" if mac else "paired_no_checkin"), placeholders
 
 
 class ProfileSubentryFlow(ConfigSubentryFlow):
