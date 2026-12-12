@@ -6,10 +6,8 @@ url: https://github.com/domesticatedviking/hass-aria-reborn
 arch:
   - aarch64
   - amd64
-  - armv7
 init: false
 startup: services
-boot: auto
 # The add-on runs its own Wi-Fi access point, so it needs the host's network
 # and permission to configure the Wi-Fi adapter.
 host_network: true

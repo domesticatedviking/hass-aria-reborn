@@ -6,7 +6,7 @@
     "step": {
       "user": {
         "title": "Fitbit Aria Reborn",
-        "description": "Scales appear automatically once their traffic to www.fitbit.com is redirected to Home Assistant. After setup, add a user profile for each person who uses the scale. See the README for network setup.",
+        "description": "Scales appear automatically once they can reach Home Assistant, either through the Aria Bridge add-on or a network redirect (see the README). After setup, add a user profile for each person who uses the scale.",
         "data": {
           "scale_unit": "Units shown on the scale"
         }
@@ -60,7 +60,7 @@
       "pairing_busy": "A scale is already being paired. Wait for it to finish and try again.",
       "paired": "{scale} is connected to {network} and has checked in with Home Assistant. Step on it to record a weigh-in.",
       "paired_no_checkin": "{scale} accepted the settings for {network}, but hasn't checked in yet. Step on the scale; if no weigh-in appears within a few minutes, check the Aria Bridge add-on log and try pairing again.",
-      "paired_other_network": "{scale} accepted the settings for {network}. It will reach Home Assistant only if www.fitbit.com is redirected on that network (see the README).",
+      "paired_other_network": "{scale} accepted the settings for {network}. It will reach Home Assistant only if that network redirects the scale's Fitbit traffic to Home Assistant (see the README).",
       "pair_failed": "Pairing didn't finish: {message}\n\nThe scale is safe to retry: take out a battery, put it back, and pair again."
     }
   },

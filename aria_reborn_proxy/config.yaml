@@ -6,10 +6,8 @@ url: https://github.com/domesticatedviking/hass-aria-reborn
 arch:
   - aarch64
   - amd64
-  - armv7
 init: false
 startup: services
-boot: auto
 ports:
   80/tcp: 80
 ports_description:

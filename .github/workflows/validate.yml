@@ -19,6 +19,8 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # Topics are only needed for the HACS default store listing.
+          ignore: topics
 
   tests:
     runs-on: ubuntu-latest
