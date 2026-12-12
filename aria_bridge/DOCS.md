@@ -15,18 +15,18 @@ which network to join, with no laptop needed.
   that supports access-point mode (MediaTek MT7610U, MT7612U and RT5370 work
   well; many Realtek adapters don't).
 - The **Fitbit Aria Reborn** integration, installed and set up.
-- Don't run this together with the **Aria Reborn Proxy** add-on: both use
+- Don't run this together with the **Aria Reborn Proxy** app: both use
   port 80. Aria Bridge replaces it.
 
 ## Setup
 
 1. **Free up the Wi-Fi adapter.** Go to **Settings → System → Network**. If
    Wi-Fi (wlan0) is listed with a connection, turn it off; Home Assistant must
-   be using Ethernet. The add-on refuses to start if Home Assistant still uses
+   be using Ethernet. The app refuses to start if Home Assistant still uses
    the adapter, so you can't cut Home Assistant off by mistake.
-2. **Set your country** in the add-on's **Configuration** tab (for example
+2. **Set your country** in the app's **Configuration** tab (for example
    `US`, `GB`, `DE`). This sets the legal Wi-Fi channels and power.
-3. **Start the add-on** and check the **Log** tab for
+3. **Start the app** and check the **Log** tab for
    `Wi-Fi network 'AriaBridge' is up`.
 4. **Check the network exists:** your phone should list a Wi-Fi network
    called **AriaBridge**. You don't need to join it.
@@ -65,9 +65,9 @@ the repository's `tools` folder.
 - **"Wi-Fi interface … was not found"**: check the adapter name. On a Pi
   the built-in Wi-Fi is `wlan0`.
 - **"hostapd or dnsmasq exited"**: read the lines above it in the log. An
-  "address in use" error means another add-on (often AdGuard Home or Pi-hole)
+  "address in use" error means another app (often AdGuard Home or Pi-hole)
   is using port 53 on all addresses.
-- **The scale can't join**: turn on WPA compatibility mode, restart the add-on
+- **The scale can't join**: turn on WPA compatibility mode, restart the app
   and pair again. Keep the scale within range of the Pi.
 - **The scale joined but no weigh-ins appear**: the log shows each request
   from the scale. If there are none, check that the integration is set up. If

@@ -7,7 +7,7 @@ Ready-made cards for Fitbit Aria Reborn. The example below uses demo data.
 | File | What it shows | Needs |
 | --- | --- | --- |
 | [`person-card.yaml`](person-card.yaml) | One person: weight, body fat and BMI tiles with 10-day sparklines, 90-day weight and body fat graphs, BMI gauge | Nothing extra |
-| [`person-card-apexcharts.yaml`](person-card-apexcharts.yaml) | One person: daily weight dots, weekly average trend line, weekly body fat on a second axis | [ApexCharts Card](https://github.com/RomRider/apexcharts-card) from HACS |
+| [`person-card-apexcharts.yaml`](person-card-apexcharts.yaml) | One person: daily weight dots, weekly average trend line, weekly body fat on a second axis | [ApexCharts Card](https://github.com/RomRider/apexcharts-card) from Settings → Marketplace |
 | [`household-card.yaml`](household-card.yaml) | Everyone's weight on one graph, plus the scale's latest weigh-in and battery | Nothing extra |
 
 ## Adding a card

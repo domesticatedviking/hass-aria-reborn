@@ -1,5 +1,5 @@
 # Aria Reborn: a richer graph for one person.
-# Needs the "ApexCharts Card" from HACS (HACS -> search "apexcharts-card").
+# Needs the "ApexCharts Card": Settings -> Marketplace, search "ApexCharts".
 #
 # Shows each day's weight, a weekly average trend line and weekly average
 # body fat on a second axis (daily body fat readings are too noisy to plot). Uses long-term statistics, so it shows more than the 10 days

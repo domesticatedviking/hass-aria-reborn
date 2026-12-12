@@ -281,7 +281,7 @@ class AccessPoint:
         )
         time.sleep(1)
         if not self.running:
-            self.error = "hostapd or dnsmasq exited; see the add-on log"
+            self.error = "hostapd or dnsmasq exited; see the app log"
             raise BridgeError(self.error)
         _LOGGER.info("Wi-Fi network %r is up on %s", self.options.ssid, iface)
 

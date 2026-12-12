@@ -19,9 +19,9 @@ uploads to you instead.
 - An `aria_reborn_measurement` event for every weigh-in, including ones the
   scale stored while it was offline
 - Lets you choose the units the scale displays (kg, lb or stone)
-- **Aria Bridge** add-on: a private Wi-Fi network just for the scale, with
+- **Aria Bridge** app: a private Wi-Fi network just for the scale, with
   one-click pairing from Home Assistant, and no router or DNS changes
-- A laptop script to change the scale's Wi-Fi network without the add-on
+- A laptop script to change the scale's Wi-Fi network without the app
   ([see below](#changing-the-scales-wi-fi-network))
 
 ## Dashboard cards
@@ -39,7 +39,7 @@ The scale doesn't need Fitbit's servers to be smart. It needs something at
 1. After each weigh-in, the scale sends a small binary upload to
    `http://www.fitbit.com/scale/upload`. It uses plain HTTP with no
    certificate check, so it trusts whatever answers at that name.
-2. Either the Aria Bridge add-on's private network, or a DNS override on your
+2. Either the Aria Bridge app's private network, or a DNS override on your
    home network, sends that name to Home Assistant.
 3. Aria Reborn decodes the upload (weight, impedance, body fat, battery,
    timestamps) and replies the way Fitbit did: the current time, the display
@@ -51,12 +51,17 @@ The scale doesn't need Fitbit's servers to be smart. It needs something at
 
 ## Installation
 
-### HACS
+Needs Home Assistant 2026.11 or later for the steps below. (On older versions,
+add the repository as a custom repository in HACS instead.)
 
-1. In HACS, open the menu → **Custom repositories**, and add
-   `https://github.com/domesticatedviking/hass-aria-reborn` as an **Integration**.
-2. Install **Fitbit Aria Reborn** and restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration → Fitbit Aria Reborn**.
+### Marketplace
+
+1. Go to **Settings → Marketplace** and choose **Add from link**.
+2. Enter `https://github.com/domesticatedviking/hass-aria-reborn` and select
+   **Add**. If asked for the type, choose **Integration**. Adding a custom
+   repository asks you to connect GitHub the first time.
+3. Install **Fitbit Aria Reborn** and restart Home Assistant.
+4. Go to **Settings → Devices & services → Add integration → Fitbit Aria Reborn**.
 
 ### Manual
 
@@ -72,17 +77,19 @@ to Home Assistant. There are two ways.
 ### Option A: Aria Bridge (recommended for Home Assistant OS with Wi-Fi)
 
 If Home Assistant runs on hardware with Wi-Fi (such as a Raspberry Pi) and is
-connected by Ethernet, the **Aria Bridge** add-on uses the otherwise idle Wi-Fi
+connected by Ethernet, the **Aria Bridge** app (apps were called add-ons
+before Home Assistant 2026.2) uses the otherwise idle Wi-Fi
 adapter to run a private network just for the scale. It needs no router or DNS
 changes, it pairs the scale from Home Assistant, and the scale never reaches
 the internet.
 
-1. Add this repository to the add-on store:
+1. Add this repository to the app store:
 
    [![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdomesticatedviking%2Fhass-aria-reborn)
 
-   Or go to **Settings → Add-ons → Add-on store → ⋮ → Repositories** and add
-   `https://github.com/domesticatedviking/hass-aria-reborn`.
+   Or open **Apps**, go to its store, choose **⋮ → Repositories** and add
+   `https://github.com/domesticatedviking/hass-aria-reborn`. Then choose
+   **⋮ → Check for updates**; the apps appear near the bottom of the store.
 2. Install **Aria Bridge** and follow its **Documentation** tab: free up the
    Wi-Fi adapter, set your country, start it.
 3. Pair the scale: **Settings → Devices & services → Fitbit Aria Reborn →
@@ -103,7 +110,7 @@ Assistant OS. You need two things:
      pfSense/OPNsense, UniFi, MikroTik, ASUS Merlin and many others). If
      possible, limit it to the scale's IP address so your other devices still
      reach the real fitbit.com.
-   - **The AdGuard Home or Pi-hole add-on in Home Assistant**, if your router
+   - **The AdGuard Home or Pi-hole app in Home Assistant**, if your router
      can't do it. Add a DNS rewrite there, then point your router's DNS at
      Home Assistant's IP address: the DHCP DNS setting, or on routers without
      one (such as Netgear) the Internet/WAN DNS setting.
@@ -112,7 +119,7 @@ Assistant OS. You need two things:
 2. **Something listening on port 80** that forwards `/scale/` to Home
    Assistant, which normally listens on port 8123.
 
-   **Home Assistant OS:** install the **Aria Reborn Proxy** add-on from this
+   **Home Assistant OS:** install the **Aria Reborn Proxy** app from this
    repository (add the repository as in option A).
 
    **Other installs:** run any reverse proxy on port 80, for example nginx:
@@ -174,7 +181,7 @@ weigh-ins yourself.
 
 ## Changing the scale's Wi-Fi network
 
-With the **Aria Bridge** add-on, use **Configure → Pair a scale** in the
+With the **Aria Bridge** app, use **Configure → Pair a scale** in the
 integration; it can also put the scale on any other Wi-Fi network. Without
 it, use the laptop script below.
 
