@@ -30,8 +30,9 @@ Ready-made cards for Fitbit Aria Reborn. The example below uses demo data.
   indefinitely, so they fill in as weigh-ins accumulate. The small tile
   sparklines use detailed history, which Home Assistant keeps for 10 days by
   default.
-- Weights are stored in kg. To show pounds, open the weight sensor, click the
-  gear icon and change **Unit of measurement**. The graphs follow.
+- Weights are stored in kg. To show pounds or stone, open the weight sensor,
+  click the gear icon and change **Unit of measurement**. All the cards
+  follow, including the ApexCharts card.
 - Daily body fat readings from bathroom scales vary a lot, so the body fat
   graphs show weekly averages.
 - BMI gauge colours follow the standard adult ranges (under 18.5, 18.5–25,

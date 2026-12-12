@@ -6,6 +6,10 @@
 # of detailed history Home Assistant keeps by default.
 #
 # Replace every "alex" with the profile's entity name (see person-card.yaml).
+#
+# Weights are shown in the weight sensor's unit. To use pounds or stone,
+# change the sensor's Unit of measurement (gear icon in its settings); Home
+# Assistant converts the graph's history too.
 type: custom:apexcharts-card
 header:
   show: true
