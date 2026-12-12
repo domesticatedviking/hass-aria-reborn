@@ -29,3 +29,11 @@ jobs:
       - run: uv run --no-project ruff check .
       - run: uv run --no-project ruff format --check .
       - run: uv run --no-project pytest -q
+
+  addon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: frenck/action-addon-linter@v2
+        with:
+          path: ./aria_reborn_proxy

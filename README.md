@@ -56,6 +56,13 @@ folder, restart, then add the integration as above.
 
 ## Network setup
 
+> **Walkthrough for Home Assistant OS with a router that has no local DNS
+> settings** (for example Netgear Nighthawk): reserve Home Assistant's IP
+> address in the router, install the official **AdGuard Home** add-on and
+> add a DNS rewrite from `www.fitbit.com` to that address, set the router's
+> DNS server to Home Assistant's address, then install the **Aria Reborn
+> Proxy** add-on (below). Details follow.
+
 The scale always connects to `http://www.fitbit.com/scale/...` on **port 80**.
 You need two things:
 
@@ -67,8 +74,9 @@ You need two things:
      possible, limit it to the scale's IP address so your other devices still
      reach the real fitbit.com.
    - **The AdGuard Home or Pi-hole add-on in Home Assistant**, if your router
-     can't do it. Add a DNS rewrite there, then point your router's DHCP DNS
-     setting at it, or only the scale's if your router allows per-device DNS.
+     can't do it. Add a DNS rewrite there, then point your router's DNS at
+     Home Assistant's IP address: the DHCP DNS setting, or on routers without
+     one (such as Netgear) the Internet/WAN DNS setting.
    - **No DNS at all:** if your router supports destination NAT, redirect
      the scale's outgoing port-80 traffic to your proxy.
 
@@ -77,7 +85,16 @@ You need two things:
 2. **Something listening on port 80** that forwards `/scale/` to Home
    Assistant, which normally listens on port 8123.
 
-Example nginx config:
+   **Home Assistant OS:** install the **Aria Reborn Proxy** add-on from this
+   repository:
+
+   [![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fdomesticatedviking%2Fhass-aria-reborn)
+
+   Or go to **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add
+   `https://github.com/domesticatedviking/hass-aria-reborn`, then install and
+   start **Aria Reborn Proxy**.
+
+   **Other installs:** run any reverse proxy on port 80, for example nginx:
 
 ```nginx
 server {
