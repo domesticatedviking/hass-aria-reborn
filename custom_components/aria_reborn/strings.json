@@ -19,7 +19,8 @@
         "title": "Fitbit Aria Reborn",
         "menu_options": {
           "units": "Display units",
-          "pair": "Pair a scale"
+          "pair": "Pair a scale",
+          "erase": "Erase weigh-ins"
         }
       },
       "units": {
@@ -29,6 +30,19 @@
         },
         "data_description": {
           "scale_unit": "The scale picks this up on its next upload."
+        }
+      },
+      "erase": {
+        "title": "Erase weigh-ins",
+        "description": "Permanently deletes the chosen weigh-ins from Home Assistant: their history, graph data and current values. User profiles, settings and the scale's Wi-Fi pairing are kept, and new weigh-ins are recorded as usual.\n\nThe scale goes back to expecting each erased person at the weight in their profile. Make sure that weight is current, or the scale may not recognize them.",
+        "data": {
+          "people": "People",
+          "scale": "The scale's own sensors",
+          "confirm": "I understand this can't be undone"
+        },
+        "data_description": {
+          "people": "Erase everything recorded for these people.",
+          "scale": "Latest weigh-in, battery and the other readings shown on the scale's device."
         }
       },
       "pair": {
@@ -53,7 +67,9 @@
       "pairing": "Looking for the scale's setup network and connecting it to **{network}**. Keep the scale showing SETUP ACTIVE; if it turns off, step on it."
     },
     "error": {
-      "ssid_required": "Enter the network name."
+      "ssid_required": "Enter the network name.",
+      "nothing_selected": "Choose at least one person or the scale.",
+      "confirm_required": "Turn on “I understand this can't be undone” to confirm."
     },
     "abort": {
       "bridge_not_found": "The Aria Bridge app isn't running. Install and start it from Apps (see the README), or use the laptop script in the repository's tools folder to pair the scale.",
@@ -61,7 +77,9 @@
       "paired": "{scale} is connected to {network} and has checked in with Home Assistant. Step on it to record a weigh-in.",
       "paired_no_checkin": "{scale} accepted the settings for {network}, but hasn't checked in yet. Step on the scale; if no weigh-in appears within a few minutes, check the Aria Bridge app's log and try pairing again.",
       "paired_other_network": "{scale} accepted the settings for {network}. It will reach Home Assistant only if that network redirects the scale's Fitbit traffic to Home Assistant (see the README).",
-      "pair_failed": "Pairing didn't finish: {message}\n\nThe scale is safe to retry: take out a battery, put it back, and pair again."
+      "pair_failed": "Pairing didn't finish: {message}\n\nThe scale is safe to retry: take out a battery, put it back, and pair again.",
+      "erased": "Erased the recorded weigh-ins of {erased}. Refresh open dashboards to see the change.",
+      "not_loaded": "The integration isn't running. Reload it and try again."
     }
   },
   "selector": {

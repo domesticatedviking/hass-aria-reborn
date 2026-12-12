@@ -19,6 +19,8 @@ SCALE_UNITS: Final[dict[str, Unit]] = {
 
 EVENT_MEASUREMENT: Final = f"{DOMAIN}_measurement"
 SIGNAL_NEW_SCALE: Final = f"{DOMAIN}_new_scale"
+# Sent with the entity ids whose values were erased.
+SIGNAL_ERASED: Final = f"{DOMAIN}_erased"
 DATA_VIEWS_REGISTERED: Final = f"{DOMAIN}_views_registered"
 
 

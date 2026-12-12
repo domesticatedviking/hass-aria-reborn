@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -17,9 +18,11 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_NAME, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -59,6 +62,11 @@ PAIR_CHECKIN_TIMEOUT = 120
 PAIR_POLL_INTERVAL = 2
 
 CONF_PAIR_TARGET = "pair_target"
+
+# Erasing weigh-ins.
+CONF_ERASE_PEOPLE = "people"
+CONF_ERASE_SCALE = "scale"
+CONF_CONFIRM = "confirm"
 
 # The date of birth is entered as three fields and stored as one ISO date.
 CONF_BIRTH_YEAR = "birth_year"
@@ -146,7 +154,7 @@ class AriaRebornOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose what to do."""
-        return self.async_show_menu(step_id="init", menu_options=["units", "pair"])
+        return self.async_show_menu(step_id="init", menu_options=["units", "pair", "erase"])
 
     async def async_step_units(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Change the units shown on the scale's display."""
@@ -154,6 +162,49 @@ class AriaRebornOptionsFlow(OptionsFlow):
             return self.async_create_entry(data={**self.config_entry.options, **user_input})
         current = self.config_entry.options.get(CONF_SCALE_UNIT, DEFAULT_SCALE_UNIT)
         return self.async_show_form(step_id="units", data_schema=_unit_schema(current))
+
+    async def async_step_erase(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Erase recorded weigh-ins, keeping profiles, settings and pairing."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        hub = self.config_entry.runtime_data
+        names = {p.subentry_id: p.name for p in hub.profiles.values()}
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            people = {s for s in user_input.get(CONF_ERASE_PEOPLE, []) if s in names}
+            include_scale = bool(user_input.get(CONF_ERASE_SCALE))
+            if not people and not include_scale:
+                errors["base"] = "nothing_selected"
+            elif not user_input.get(CONF_CONFIRM):
+                errors[CONF_CONFIRM] = "confirm_required"
+            else:
+                await hub.async_erase(people, include_scale)
+                erased = [names[s] for s in names if s in people]
+                if include_scale:
+                    erased.append("the scale")
+                listed = " and ".join(
+                    [", ".join(erased[:-1]), erased[-1]] if len(erased) > 1 else erased
+                )
+                return self.async_abort(
+                    reason="erased", description_placeholders={"erased": listed}
+                )
+
+        fields: dict[Any, Any] = {}
+        if names:
+            fields[vol.Optional(CONF_ERASE_PEOPLE, default=list(names))] = SelectSelector(
+                SelectSelectorConfig(
+                    options=[SelectOptionDict(value=s, label=n) for s, n in names.items()],
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                )
+            )
+        fields[vol.Optional(CONF_ERASE_SCALE, default=True)] = BooleanSelector()
+        fields[vol.Optional(CONF_CONFIRM, default=False)] = BooleanSelector()
+        schema = vol.Schema(fields)
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+        return self.async_show_form(step_id="erase", data_schema=schema, errors=errors)
 
     async def async_step_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose which network to put the scale on."""

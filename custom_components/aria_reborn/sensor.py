@@ -19,7 +19,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AriaConfigEntry
-from .const import DOMAIN, SIGNAL_NEW_SCALE, signal_profile_update, signal_scale_update
+from .const import (
+    DOMAIN,
+    SIGNAL_ERASED,
+    SIGNAL_NEW_SCALE,
+    signal_profile_update,
+    signal_scale_update,
+)
 from .hub import Profile, Reading, ScaleReading
 
 type Value = float | int | datetime | None
@@ -156,6 +162,13 @@ class _AriaSensor(RestoreSensor):
         if (last := await self.async_get_last_sensor_data()) is not None:
             self._attr_native_value = last.native_value
         self.async_on_remove(async_dispatcher_connect(self.hass, self._signal, self._handle))
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_ERASED, self._erased))
+
+    @callback
+    def _erased(self, entity_ids: set[str]) -> None:
+        if self.entity_id in entity_ids:
+            self._attr_native_value = None
+            self.async_write_ha_state()
 
     def _value(self, reading: Reading) -> Value:
         raise NotImplementedError

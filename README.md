@@ -19,6 +19,8 @@ uploads to you instead.
 - An `aria_reborn_measurement` event for every weigh-in, including ones the
   scale stored while it was offline
 - Lets you choose the units the scale displays (kg, lb or stone)
+- **Erase weigh-ins:** start fresh for one person, everyone or the scale,
+  keeping profiles and pairing
 - **Aria Bridge** app: a private Wi-Fi network just for the scale, with
   one-click pairing from Home Assistant, and no router or DNS changes
 - A laptop script to change the scale's Wi-Fi network without the app
@@ -178,6 +180,18 @@ profile (⋮ → **Reconfigure**) and enter their current weight.
 Each weigh-in also fires an `aria_reborn_measurement` event with the person's
 name (`user`, or `null` for guests), so you can build automations or log guest
 weigh-ins yourself.
+
+### Erasing weigh-ins
+
+To start fresh, go to **Settings → Devices & services → Fitbit Aria Reborn**,
+select the gear icon next to **Fitbit Aria**, and choose **Erase weigh-ins**.
+Pick the people (and optionally the scale's own sensors), turn on the
+confirmation switch and select **Submit**.
+
+This permanently deletes their history, graph data and current values from
+Home Assistant. Profiles, settings and the scale's Wi-Fi pairing are kept, and
+new weigh-ins are recorded as usual. The scale goes back to expecting each
+erased person at the weight in their profile, so check that it's current.
 
 ## Changing the scale's Wi-Fi network
 

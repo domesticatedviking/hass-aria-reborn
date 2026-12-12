@@ -11,7 +11,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -28,6 +28,7 @@ from .const import (
     DOMAIN,
     EVENT_MEASUREMENT,
     SCALE_UNITS,
+    SIGNAL_ERASED,
     SIGNAL_NEW_SCALE,
     STORAGE_VERSION,
     SUBENTRY_PROFILE,
@@ -169,6 +170,43 @@ class AriaHub:
                 )
             )
         return users
+
+    async def async_erase(self, subentry_ids: set[str], include_scales: bool) -> list[str]:
+        """Erase recorded weigh-ins and return the entity ids that were cleared.
+
+        Clears the sensors' history and long-term statistics, their current
+        values, and the weights learned for the chosen profiles (the scale
+        then expects each person at the weight in their profile again).
+        Profiles, settings and pairing are kept.
+        """
+        registry = er.async_get(self.hass)
+        entity_ids = [
+            entity.entity_id
+            for entity in er.async_entries_for_config_entry(registry, self.entry.entry_id)
+            if entity.config_subentry_id in subentry_ids
+            or (include_scales and entity.config_subentry_id is None)
+        ]
+
+        for subentry_id in subentry_ids:
+            self._last_weights.pop(subentry_id, None)
+        await self._store.async_save(self._last_weights)
+        self._dirty = False
+
+        async_dispatcher_send(self.hass, SIGNAL_ERASED, set(entity_ids))
+
+        if entity_ids and "recorder" in self.hass.config.components:
+            from homeassistant.components.recorder import get_instance
+
+            await self.hass.services.async_call(
+                "recorder",
+                "purge_entities",
+                {"entity_id": entity_ids, "keep_days": 0},
+                blocking=True,
+            )
+            get_instance(self.hass).async_clear_statistics(entity_ids)
+
+        _LOGGER.info("Erased the recorded data of %s", ", ".join(entity_ids) or "nothing")
+        return entity_ids
 
     @property
     def known_scales(self) -> list[str]:
