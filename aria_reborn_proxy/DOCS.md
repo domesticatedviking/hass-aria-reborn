@@ -1,4 +1,4 @@
-# Aria Reborn Proxy
+# Aria Reborn Redirect Proxy
 
 The Fitbit Aria scale always sends its uploads to `http://www.fitbit.com` on
 port 80. Home Assistant listens on port 8123, so this app listens on port

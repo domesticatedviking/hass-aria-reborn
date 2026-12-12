@@ -1,7 +1,7 @@
-name: Aria Reborn Proxy
-version: "0.1.0"
+name: Aria Reborn Redirect Proxy
+version: "0.1.1"
 slug: aria_reborn_proxy
-description: Receives the Fitbit Aria scale's uploads on port 80 and forwards them to Home Assistant
+description: "Option B: receives the Fitbit Aria scale's uploads on port 80 after a DNS redirect, and forwards them to Home Assistant"
 url: https://github.com/domesticatedviking/hass-aria-reborn
 arch:
   - aarch64

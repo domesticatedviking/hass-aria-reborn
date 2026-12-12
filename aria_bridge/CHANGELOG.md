@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Renamed to Aria Reborn Wi-Fi Bridge, with a matching icon. Settings,
+  pairing and the network name are unchanged.
+
 ## 0.1.1
 
 - Fix: pairing reported success when the scale had refused the settings. The

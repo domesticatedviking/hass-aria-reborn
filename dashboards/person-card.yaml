@@ -3,7 +3,7 @@
 #
 # Replace every "alex" with the name of the user profile, in lowercase and with
 # spaces turned into underscores ("Mary Jane" -> "mary_jane"). Check the exact
-# entity ids under Settings -> Devices & services -> Fitbit Aria Reborn.
+# entity ids under Settings -> Devices & services -> Aria Reborn.
 type: vertical-stack
 cards:
   - type: heading

@@ -1,4 +1,4 @@
-"""Client for the Aria Bridge add-on's local API."""
+"""Client for the Aria Reborn Wi-Fi Bridge add-on's local API."""
 
 from __future__ import annotations
 
@@ -15,11 +15,11 @@ PAIRING_FINISHED_STATES = ("done", "error", "cancelled")
 
 
 class BridgeUnavailable(Exception):
-    """The Aria Bridge add-on is not installed or not running."""
+    """The Aria Reborn Wi-Fi Bridge add-on is not installed or not running."""
 
 
 class BridgeClient:
-    """Talks to the Aria Bridge add-on."""
+    """Talks to the Aria Reborn Wi-Fi Bridge add-on."""
 
     def __init__(self, hass: HomeAssistant, url: str = BRIDGE_URL) -> None:
         """Initialize the client."""

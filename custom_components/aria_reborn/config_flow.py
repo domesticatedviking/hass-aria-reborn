@@ -143,7 +143,7 @@ class AriaRebornConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class AriaRebornOptionsFlow(OptionsFlow):
-    """Display units, and pairing scales through the Aria Bridge add-on."""
+    """Display units, and pairing scales through the Aria Reborn Wi-Fi Bridge add-on."""
 
     def __init__(self) -> None:
         """Initialize the options flow."""

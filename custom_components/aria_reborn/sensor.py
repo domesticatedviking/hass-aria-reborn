@@ -212,7 +212,7 @@ class ProfileSensor(_AriaSensor):
         self._attr_device_info = DeviceInfo(
             identifiers={profile.device_identifier},
             name=profile.name,
-            manufacturer="Fitbit Aria Reborn",
+            manufacturer="Aria Reborn",
             model="User profile",
         )
 

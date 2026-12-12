@@ -1,4 +1,4 @@
-"""Aria Bridge: a private Wi-Fi network for a Fitbit Aria scale.
+"""Aria Reborn Wi-Fi Bridge: a private Wi-Fi network for a Fitbit Aria scale.
 
 Runs on Home Assistant OS as an add-on with host networking. It:
 
@@ -855,7 +855,7 @@ def main() -> None:
         ]
         if foreign:
             _LOGGER.error(
-                "%s is in use as a network connection (%s). Aria Bridge needs a Wi-Fi "
+                "%s is in use as a network connection (%s). Aria Reborn Wi-Fi Bridge needs a Wi-Fi "
                 "adapter Home Assistant isn't using: connect Home Assistant by Ethernet "
                 "and turn off its Wi-Fi under Settings > System > Network, or use a USB "
                 "Wi-Fi adapter.",
@@ -880,7 +880,7 @@ def main() -> None:
         bridge.access_point.start()
         _LOGGER.info(
             "Ready. Pair a scale from Home Assistant: Settings > Devices & services > "
-            "Fitbit Aria Reborn > Configure > Pair a scale."
+            "Aria Reborn > Configure > Pair a scale."
         )
         while not stop.wait(10):
             # Restart the network if hostapd or dnsmasq died (not while pairing).

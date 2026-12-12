@@ -1,1 +1,1 @@
-"""Tests for the Aria Bridge add-on."""
+"""Tests for the Aria Reborn Wi-Fi Bridge add-on."""

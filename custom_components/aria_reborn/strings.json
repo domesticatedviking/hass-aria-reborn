@@ -5,8 +5,8 @@
     },
     "step": {
       "user": {
-        "title": "Fitbit Aria Reborn",
-        "description": "Scales appear automatically once they can reach Home Assistant, either through the Aria Bridge app or a network redirect (see the README). After setup, add a user profile for each person who uses the scale.",
+        "title": "Aria Reborn",
+        "description": "Scales appear automatically once they can reach Home Assistant, either through the Aria Reborn Wi-Fi Bridge app or a network redirect (see the README). After setup, add a user profile for each person who uses the scale.",
         "data": {
           "scale_unit": "Units shown on the scale"
         }
@@ -16,7 +16,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Fitbit Aria Reborn",
+        "title": "Aria Reborn",
         "menu_options": {
           "units": "Display units",
           "pair": "Pair a scale",
@@ -47,7 +47,7 @@
       },
       "pair": {
         "title": "Pair a scale",
-        "description": "Choose the Wi-Fi network the scale should use. The Aria Bridge network ({bridge_ssid}) is recommended: it needs no other network setup.",
+        "description": "Choose the Wi-Fi network the scale should use. The Aria Reborn Wi-Fi Bridge network ({bridge_ssid}) is recommended: it needs no other network setup.",
         "data": {
           "pair_target": "Network",
           "ssid": "Network name",
@@ -72,10 +72,10 @@
       "confirm_required": "Turn on “I understand this can't be undone” to confirm."
     },
     "abort": {
-      "bridge_not_found": "The Aria Bridge app isn't running. Install and start it from Apps (see the README), or use the laptop script in the repository's tools folder to pair the scale.",
+      "bridge_not_found": "The Aria Reborn Wi-Fi Bridge app isn't running. Install and start it from Apps (see the README), or use the laptop script in the repository's tools folder to pair the scale.",
       "pairing_busy": "A scale is already being paired. Wait for it to finish and try again.",
       "paired": "{scale} is connected to {network} and has checked in with Home Assistant. Step on it to record a weigh-in.",
-      "paired_no_checkin": "{scale} accepted the settings for {network}, but hasn't checked in yet. Step on the scale; if no weigh-in appears within a few minutes, check the Aria Bridge app's log and try pairing again.",
+      "paired_no_checkin": "{scale} accepted the settings for {network}, but hasn't checked in yet. Step on the scale; if no weigh-in appears within a few minutes, check the Aria Reborn Wi-Fi Bridge app's log and try pairing again.",
       "paired_other_network": "{scale} accepted the settings for {network}. It will reach Home Assistant only if that network redirects the scale's Fitbit traffic to Home Assistant (see the README).",
       "pair_failed": "Pairing didn't finish: {message}\n\nThe scale is safe to retry: take out a battery, put it back, and pair again.",
       "erased": "Erased the recorded weigh-ins of {erased}. Refresh open dashboards to see the change.",
@@ -98,7 +98,7 @@
     },
     "pair_target": {
       "options": {
-        "bridge": "Aria Bridge network (recommended)",
+        "bridge": "Aria Reborn Wi-Fi Bridge network (recommended)",
         "other": "Another Wi-Fi network"
       }
     },

@@ -1,4 +1,4 @@
-"""Tests for the "Pair a scale" dialog, with the Aria Bridge add-on faked."""
+"""Tests for the "Pair a scale" dialog, with the Aria Reborn Wi-Fi Bridge add-on faked."""
 
 from __future__ import annotations
 

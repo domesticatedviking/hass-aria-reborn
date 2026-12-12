@@ -57,5 +57,5 @@ def profile_device_id(subentry_id: str) -> str:
     return f"profile_{subentry_id}"
 
 
-# The Aria Bridge add-on's API; it shares the host network with Home Assistant.
+# The Aria Reborn Wi-Fi Bridge add-on's API; it shares the host network with Home Assistant.
 BRIDGE_URL: Final = "http://127.0.0.1:8732"

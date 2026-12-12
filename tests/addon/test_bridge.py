@@ -1,4 +1,4 @@
-"""Tests for the Aria Bridge add-on's logic, with the radio faked."""
+"""Tests for the Aria Reborn Wi-Fi Bridge add-on's logic, with the radio faked."""
 
 from __future__ import annotations
 

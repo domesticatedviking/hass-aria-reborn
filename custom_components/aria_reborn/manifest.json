@@ -1,6 +1,6 @@
 {
   "domain": "aria_reborn",
-  "name": "Fitbit Aria Reborn",
+  "name": "Aria Reborn",
   "after_dependencies": ["recorder"],
   "codeowners": ["@domesticatedviking"],
   "config_flow": true,
@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/domesticatedviking/hass-aria-reborn/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.2"
+  "version": "0.2.3"
 }

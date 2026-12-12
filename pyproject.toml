@@ -1,6 +1,6 @@
 [project]
 name = "hass-aria-reborn"
-version = "0.2.2"
+version = "0.2.3"
 description = "Local Home Assistant integration for the 1st generation Fitbit Aria scale"
 requires-python = ">=3.13"
 

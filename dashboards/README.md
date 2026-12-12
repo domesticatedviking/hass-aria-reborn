@@ -1,6 +1,6 @@
 # Dashboard cards
 
-Ready-made cards for Fitbit Aria Reborn. The example below uses demo data.
+Ready-made cards for Aria Reborn. The example below uses demo data.
 
 ![Example dashboard](example.png)
 

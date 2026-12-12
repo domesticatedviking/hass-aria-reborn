@@ -1,6 +1,6 @@
-# Aria Bridge
+# Aria Reborn Wi-Fi Bridge
 
-Aria Bridge gives your Fitbit Aria scale its own private Wi-Fi network,
+Aria Reborn Wi-Fi Bridge gives your Fitbit Aria scale its own private Wi-Fi network,
 run by Home Assistant's Wi-Fi adapter. On that network, `www.fitbit.com`
 leads to Home Assistant, so the scale works with no changes to your router or
 home DNS. The scale can't reach the internet from it.
@@ -14,9 +14,9 @@ which network to join, with no laptop needed.
   ideal), **connected to your network by Ethernet**, or a USB Wi-Fi adapter
   that supports access-point mode (MediaTek MT7610U, MT7612U and RT5370 work
   well; many Realtek adapters don't).
-- The **Fitbit Aria Reborn** integration, installed and set up.
-- Don't run this together with the **Aria Reborn Proxy** app: both use
-  port 80. Aria Bridge replaces it.
+- The **Aria Reborn** integration, installed and set up.
+- Don't run this together with the **Aria Reborn Redirect Proxy** app: both use
+  port 80. This app replaces it.
 
 ## Setup
 
@@ -31,7 +31,7 @@ which network to join, with no laptop needed.
 4. **Check the network exists:** your phone should list a Wi-Fi network
    called **AriaBridge**. You don't need to join it.
 5. **Pair the scale:** go to **Settings → Devices & services → Fitbit Aria
-   Reborn → Configure → Pair a scale**, choose **Aria Bridge network** and
+   Reborn → Configure → Pair a scale**, choose **Aria Reborn Wi-Fi Bridge network** and
    follow the steps. You'll put the scale in setup mode (battery out for 10
    seconds), and Home Assistant does the rest.
 
