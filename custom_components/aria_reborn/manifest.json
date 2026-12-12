@@ -1,0 +1,14 @@
+{
+  "domain": "aria_reborn",
+  "name": "Fitbit Aria Reborn",
+  "codeowners": ["@domesticatedviking"],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/domesticatedviking/hass-aria-reborn",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/domesticatedviking/hass-aria-reborn/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

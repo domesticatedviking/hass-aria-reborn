@@ -1,0 +1,45 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Aria Reborn is already set up. New scales are added automatically when they first upload."
+    },
+    "step": {
+      "user": {
+        "title": "Fitbit Aria Reborn",
+        "description": "Scales appear automatically once their traffic to www.fitbit.com is redirected to Home Assistant. See the README for network setup.",
+        "data": {
+          "scale_unit": "Units shown on the scale"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scale_unit": "Units shown on the scale"
+        },
+        "data_description": {
+          "scale_unit": "The scale picks this up on its next upload."
+        }
+      }
+    }
+  },
+  "selector": {
+    "scale_unit": {
+      "options": {
+        "kg": "Kilograms",
+        "lb": "Pounds",
+        "st": "Stone"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "weight": { "name": "Weight" },
+      "body_fat": { "name": "Body fat" },
+      "impedance": { "name": "Impedance" },
+      "last_measurement": { "name": "Last measurement" }
+    }
+  }
+}
