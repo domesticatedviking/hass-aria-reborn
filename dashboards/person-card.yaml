@@ -1,0 +1,95 @@
+# Aria Reborn: one person's weight, body fat and BMI.
+# Uses only built-in cards; nothing extra to install.
+#
+# Replace every "alex" with the name of the user profile, in lowercase and with
+# spaces turned into underscores ("Mary Jane" -> "mary_jane"). Check the exact
+# entity ids under Settings -> Devices & services -> Fitbit Aria Reborn.
+type: vertical-stack
+cards:
+  - type: heading
+    heading: Alex
+    icon: mdi:scale-bathroom
+    badges:
+      - type: entity
+        entity: sensor.alex_last_measurement
+        show_state: true
+        show_icon: true
+        icon: mdi:clock-outline
+  - type: grid
+    columns: 3
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.alex_weight
+        name: Weight
+        icon: mdi:scale-bathroom
+        color: blue
+        vertical: true
+        features_position: bottom
+        features:
+          # Home Assistant keeps 10 days of detailed history by default.
+          - type: trend-graph
+            hours_to_show: 240
+      - type: tile
+        entity: sensor.alex_body_fat
+        name: Body fat
+        icon: mdi:percent-circle-outline
+        color: orange
+        vertical: true
+        features_position: bottom
+        features:
+          - type: trend-graph
+            hours_to_show: 240
+      - type: tile
+        entity: sensor.alex_bmi
+        name: BMI
+        icon: mdi:human
+        color: green
+        vertical: true
+        features_position: bottom
+        features:
+          - type: trend-graph
+            hours_to_show: 240
+  - type: statistics-graph
+    title: Weight (90 days)
+    entities:
+      - entity: sensor.alex_weight
+        name: Weight
+    period: day
+    days_to_show: 90
+    stat_types:
+      - mean
+      - min
+      - max
+    chart_type: line
+    hide_legend: true
+    fit_y_data: true
+  - type: statistics-graph
+    title: Body fat, weekly (90 days)
+    entities:
+      - entity: sensor.alex_body_fat
+        name: Body fat
+    # Daily body fat readings are noisy; a weekly average shows the trend.
+    period: week
+    days_to_show: 90
+    stat_types:
+      - mean
+    chart_type: line
+    hide_legend: true
+    fit_y_data: true
+  - type: gauge
+    entity: sensor.alex_bmi
+    name: BMI
+    min: 15
+    max: 40
+    needle: true
+    segments:
+      # Standard adult BMI ranges: under 18.5, 18.5-25, 25-30, 30 and over.
+      - from: 15
+        color: "#4a90d9"
+      - from: 18.5
+        color: "#43a047"
+      - from: 25
+        color: "#fbc02d"
+      - from: 30
+        color: "#e53935"

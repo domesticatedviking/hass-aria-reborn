@@ -1,0 +1,31 @@
+# Aria Reborn: everyone's weight on one graph, plus the scale's status.
+# Uses only built-in cards. Add a line under "entities" for each person and
+# replace "aria_0a1b2c" with your scale's id (shown on its device page).
+type: vertical-stack
+cards:
+  - type: heading
+    heading: Household weight
+    icon: mdi:account-group
+  - type: statistics-graph
+    entities:
+      - entity: sensor.alex_weight
+        name: Alex
+      - entity: sensor.sam_weight
+        name: Sam
+    period: week
+    days_to_show: 365
+    stat_types:
+      - mean
+    chart_type: line
+    fit_y_data: true
+  - type: glance
+    title: Scale
+    show_name: true
+    entities:
+      - entity: sensor.aria_0a1b2c_latest_weight
+        name: Latest weigh-in
+      - entity: sensor.aria_0a1b2c_last_measurement
+        name: When
+        format: relative
+      - entity: sensor.aria_0a1b2c_battery
+        name: Battery

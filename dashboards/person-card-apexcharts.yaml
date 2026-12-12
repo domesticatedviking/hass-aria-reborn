@@ -1,0 +1,80 @@
+# Aria Reborn: a richer graph for one person.
+# Needs the "ApexCharts Card" from HACS (HACS -> search "apexcharts-card").
+#
+# Shows each day's weight, a weekly average trend line and weekly average
+# body fat on a second axis (daily body fat readings are too noisy to plot). Uses long-term statistics, so it shows more than the 10 days
+# of detailed history Home Assistant keeps by default.
+#
+# Replace every "alex" with the profile's entity name (see person-card.yaml).
+type: custom:apexcharts-card
+header:
+  show: true
+  title: Alex
+  show_states: true
+  colorize_states: true
+graph_span: 90d
+span:
+  end: day
+apex_config:
+  legend:
+    show: true
+    position: top
+    horizontalAlign: left
+  markers:
+    # One entry per series: dots for daily weight, none for the others.
+    size: [4, 0, 0]
+  grid:
+    strokeDashArray: 4
+yaxis:
+  - id: weight
+    decimals: 1
+    apex_config:
+      tickAmount: 5
+  - id: fat
+    opposite: true
+    decimals: 0
+    apex_config:
+      tickAmount: 5
+series:
+  - entity: sensor.alex_weight
+    name: Weight
+    yaxis_id: weight
+    color: "#4a90d9"
+    type: line
+    stroke_width: 0
+    statistics:
+      type: mean
+      period: day
+      align: middle
+    show:
+      in_header: true
+      legend_value: false
+  - entity: sensor.alex_weight
+    name: Weekly average
+    yaxis_id: weight
+    color: "#1f5fa8"
+    type: line
+    curve: smooth
+    stroke_width: 3
+    statistics:
+      type: mean
+      period: week
+      align: middle
+    show:
+      in_header: false
+      legend_value: false
+  - entity: sensor.alex_body_fat
+    name: Body fat (weekly)
+    yaxis_id: fat
+    color: "#f39c12"
+    type: area
+    curve: smooth
+    stroke_width: 2
+    opacity: 0.12
+    statistics:
+      type: mean
+      period: week
+      align: middle
+    show:
+      in_header: true
+      legend_value: false

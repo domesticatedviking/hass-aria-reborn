@@ -22,6 +22,13 @@ uploads to you instead.
 - A helper script to change the scale's Wi-Fi network and password
   ([see below](#changing-the-scales-wi-fi-network))
 
+## Dashboard cards
+
+Ready-to-paste cards for weight, body fat and BMI graphs are in
+[`dashboards/`](dashboards/README.md).
+
+[![Example dashboard](dashboards/example.png)](dashboards/README.md)
+
 ## How it works without Fitbit's servers
 
 The scale doesn't need Fitbit's servers to be smart. It needs something at
