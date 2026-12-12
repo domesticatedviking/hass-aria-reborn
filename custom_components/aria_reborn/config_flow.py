@@ -17,7 +17,6 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_NAME, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
-    DateSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -60,11 +59,36 @@ PAIR_CHECKIN_TIMEOUT = 120
 PAIR_POLL_INTERVAL = 2
 
 CONF_PAIR_TARGET = "pair_target"
+
+# The date of birth is entered as three fields and stored as one ISO date.
+CONF_BIRTH_YEAR = "birth_year"
+CONF_BIRTH_MONTH = "birth_month"
+CONF_BIRTH_DAY = "birth_day"
+
+
+def _birth_date(user_input: dict[str, Any]) -> date:
+    """Build the date of birth from the form; ValueError if it doesn't exist."""
+    return date(
+        int(user_input[CONF_BIRTH_YEAR]),
+        int(user_input[CONF_BIRTH_MONTH]),
+        int(user_input[CONF_BIRTH_DAY]),
+    )
+
+
 CONF_SSID = "ssid"
 
 # Form fields; the stored values are always grams and millimetres.
 CONF_HEIGHT = "height"
 CONF_WEIGHT = "weight"
+
+REQUIRED_PROFILE_FIELDS = (
+    CONF_BIRTH_YEAR,
+    CONF_BIRTH_MONTH,
+    CONF_BIRTH_DAY,
+    CONF_GENDER,
+    CONF_HEIGHT,
+    CONF_WEIGHT,
+)
 
 GRAMS_PER_LB = 453.59237
 MM_PER_INCH = 25.4
@@ -253,15 +277,33 @@ class ProfileSubentryFlow(ConfigSubentryFlow):
             {
                 vol.Required(CONF_NAME): TextSelector(),
                 vol.Optional(CONF_SCALE_NAME): TextSelector(),
-                vol.Required(CONF_BIRTH_DATE): DateSelector(),
-                vol.Required(CONF_GENDER): SelectSelector(
+                # These fields are optional to the form so they start empty (a
+                # required number field is pre-filled with its minimum);
+                # _validate requires them. Separate date fields because the date
+                # picker can't easily reach a birth year.
+                vol.Optional(CONF_BIRTH_YEAR): NumberSelector(
+                    NumberSelectorConfig(
+                        min=1900, max=date.today().year, step=1, mode=NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(CONF_BIRTH_MONTH): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[str(m) for m in range(1, 13)],
+                        translation_key=CONF_BIRTH_MONTH,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(CONF_BIRTH_DAY): NumberSelector(
+                    NumberSelectorConfig(min=1, max=31, step=1, mode=NumberSelectorMode.BOX)
+                ),
+                vol.Optional(CONF_GENDER): SelectSelector(
                     SelectSelectorConfig(
                         options=list(GENDERS),
                         translation_key=CONF_GENDER,
                         mode=SelectSelectorMode.LIST,
                     )
                 ),
-                vol.Required(CONF_HEIGHT): NumberSelector(
+                vol.Optional(CONF_HEIGHT): NumberSelector(
                     NumberSelectorConfig(
                         min=50 if metric else 20,
                         max=250 if metric else 100,
@@ -270,7 +312,7 @@ class ProfileSubentryFlow(ConfigSubentryFlow):
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Required(CONF_WEIGHT): NumberSelector(
+                vol.Optional(CONF_WEIGHT): NumberSelector(
                     NumberSelectorConfig(
                         min=5 if metric else 10,
                         max=250 if metric else 550,
@@ -287,7 +329,7 @@ class ProfileSubentryFlow(ConfigSubentryFlow):
         height, weight = user_input[CONF_HEIGHT], user_input[CONF_WEIGHT]
         return {
             CONF_SCALE_NAME: user_input.get(CONF_SCALE_NAME, "").strip(),
-            CONF_BIRTH_DATE: user_input[CONF_BIRTH_DATE],
+            CONF_BIRTH_DATE: _birth_date(user_input).isoformat(),
             CONF_GENDER: user_input[CONF_GENDER],
             CONF_HEIGHT_MM: round(height * 10 if metric else height * MM_PER_INCH),
             CONF_WEIGHT_G: round(weight * 1000 if metric else weight * GRAMS_PER_LB),
@@ -296,17 +338,22 @@ class ProfileSubentryFlow(ConfigSubentryFlow):
     def _to_form(self, title: str, data: dict[str, Any]) -> dict[str, Any]:
         metric = self._metric
         height, weight = data[CONF_HEIGHT_MM], data[CONF_WEIGHT_G]
+        born = date.fromisoformat(data[CONF_BIRTH_DATE])
         return {
             CONF_NAME: title,
             CONF_SCALE_NAME: data.get(CONF_SCALE_NAME, ""),
-            CONF_BIRTH_DATE: data[CONF_BIRTH_DATE],
+            CONF_BIRTH_YEAR: born.year,
+            CONF_BIRTH_MONTH: str(born.month),
+            CONF_BIRTH_DAY: born.day,
             CONF_GENDER: data[CONF_GENDER],
             CONF_HEIGHT: height / 10 if metric else round(height / MM_PER_INCH * 2) / 2,
             CONF_WEIGHT: round(weight / 1000 if metric else weight / GRAMS_PER_LB, 1),
         }
 
     def _validate(self, user_input: dict[str, Any], editing: str | None) -> dict[str, str]:
-        errors: dict[str, str] = {}
+        errors: dict[str, str] = {
+            key: "required" for key in REQUIRED_PROFILE_FIELDS if user_input.get(key) in (None, "")
+        }
         name = user_input[CONF_NAME].strip()
         if not name:
             errors[CONF_NAME] = "name_required"
@@ -319,8 +366,15 @@ class ProfileSubentryFlow(ConfigSubentryFlow):
         scale_name = user_input.get(CONF_SCALE_NAME, "").strip() or name
         if len(scale_name) > USER_NAME_LENGTH or not scale_name.isascii():
             errors[CONF_SCALE_NAME] = "invalid_scale_name"
-        if date.fromisoformat(user_input[CONF_BIRTH_DATE]) >= date.today():
-            errors[CONF_BIRTH_DATE] = "invalid_birth_date"
+        if errors:
+            return errors
+        try:
+            born = _birth_date(user_input)
+        except ValueError:
+            errors[CONF_BIRTH_DAY] = "invalid_day"
+        else:
+            if born >= date.today():
+                errors[CONF_BIRTH_YEAR] = "invalid_birth_date"
         return errors
 
     def _next_user_id(self) -> int:

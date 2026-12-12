@@ -85,7 +85,9 @@ async def test_add_and_edit_profile(hass: HomeAssistant) -> None:
     entry = await _setup(hass)
     form = {
         "name": "Erik",
-        "birth_date": "1985-06-01",
+        "birth_year": 1985,
+        "birth_month": "6",
+        "birth_day": 1,
         "gender": "male",
         "height": 180,
         "weight": 82.5,
@@ -103,6 +105,7 @@ async def test_add_and_edit_profile(hass: HomeAssistant) -> None:
     assert subentry.data[CONF_USER_ID] == 1
     assert subentry.data[CONF_HEIGHT_MM] == 1800
     assert subentry.data[CONF_WEIGHT_G] == 82_500
+    assert subentry.data[CONF_BIRTH_DATE] == "1985-06-01"
     # The entry reloaded and the person's sensors exist under their name.
     assert hass.states.get("sensor.erik_weight") is not None
 
@@ -115,9 +118,31 @@ async def test_add_and_edit_profile(hass: HomeAssistant) -> None:
     )
     assert result["errors"] == {"name": "name_exists"}
 
+    # Missed fields are caught.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {k: v for k, v in form.items() if k not in ("weight", "gender")} | {"name": "Sam"},
+    )
+    assert result["errors"] == {"weight": "required", "gender": "required"}
+
+    # Impossible dates are caught.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**form, "name": "Sam", "birth_month": "2", "birth_day": 30}
+    )
+    assert result["errors"] == {"birth_day": "invalid_day"}
+
     # Edit the profile.
     result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
     assert result["type"] is FlowResultType.FORM
+    # The form is filled in from the stored profile.
+    suggested = {
+        str(key): key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key.description
+    }
+    assert suggested["birth_year"] == 1985
+    assert suggested["birth_month"] == "6"
+    assert suggested["birth_day"] == 1
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {**form, "weight": 80}
     )
