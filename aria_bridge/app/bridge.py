@@ -16,7 +16,7 @@ Only the Python standard library is used.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
@@ -47,6 +47,13 @@ DHCP_RANGE = ("10.240.0.10", "10.240.0.60")
 SCALE_SETUP_HOST = "192.168.240.1"
 SCALE_SETUP_CLIENT = "192.168.240.177/24"
 SCALE_SSID_RE = re.compile(r"^Aria [0-9A-Fa-f]{6}$")
+
+# A second, virtual interface on the same chip joins the scale's setup network
+# while the access point stays up (needs both on the same channel).
+STATION_INTERFACE = "ariasta0"
+
+# The scale's reply when it can't see the network it was given.
+SCALE_ERROR_NETWORK_NOT_FOUND = 2
 
 API_HOST = "127.0.0.1"
 API_PORT = 8732
@@ -173,10 +180,31 @@ class Radio:
     def add_address(self, cidr: str) -> None:
         self.runner.run("ip", "addr", "add", cidr, "dev", self.interface)
 
-    def scan(self) -> list[str]:
-        """Return the SSIDs in range."""
+    def scan(self) -> list[tuple[str, int | None]]:
+        """Return (SSID, channel) for each network in range."""
         out = self.runner.run("iw", "dev", self.interface, "scan", check=False, timeout=20)
-        return [m.strip() for m in re.findall(r"^\s*SSID: (.*)$", out, re.MULTILINE)]
+        return parse_scan(out)
+
+    def mac_address(self) -> str | None:
+        try:
+            return Path(f"/sys/class/net/{self.interface}/address").read_text().strip()
+        except OSError:
+            return None
+
+    def add_station(self, name: str) -> Radio:
+        """Create a virtual client interface on the same chip."""
+        cmd = ["iw", "dev", self.interface, "interface", "add", name, "type", "managed"]
+        if mac := self.mac_address():
+            # A distinct, locally administered address for the second interface.
+            first = (int(mac[:2], 16) | 0x02) ^ 0x04
+            cmd += ["addr", f"{first:02x}{mac[2:]}"]
+        self.runner.run(*cmd)
+        station = Radio(self.runner, name)
+        station.take_from_networkmanager()
+        return station
+
+    def delete(self) -> None:
+        self.runner.run("iw", "dev", self.interface, "del", check=False)
 
     def connect_open(self, ssid: str) -> None:
         self.runner.run("iw", "dev", self.interface, "connect", ssid)
@@ -192,7 +220,27 @@ class Radio:
         self.runner.run("iw", "dev", self.interface, "disconnect", check=False)
 
 
-def hostapd_config(options: Options, password: str, interface: str) -> str:
+def parse_scan(output: str) -> list[tuple[str, int | None]]:
+    """Parse ``iw dev X scan`` output into (SSID, channel) pairs."""
+    networks = []
+    for block in re.split(r"^BSS ", output, flags=re.MULTILINE)[1:]:
+        ssid = re.search(r"^\s*SSID: (.*)$", block, re.MULTILINE)
+        if not ssid:
+            continue
+        channel: int | None = None
+        if ds := re.search(r"DS Parameter set: channel (\d+)", block):
+            channel = int(ds.group(1))
+        elif freq := re.search(r"^\s*freq: (\d+)", block, re.MULTILINE):
+            mhz = int(freq.group(1))
+            if 2412 <= mhz <= 2472:
+                channel = (mhz - 2407) // 5
+        networks.append((ssid.group(1).strip(), channel))
+    return networks
+
+
+def hostapd_config(
+    options: Options, password: str, interface: str, channel: int | None = None
+) -> str:
     """Configuration for the scale's access point."""
     lines = [
         f"interface={interface}",
@@ -201,7 +249,7 @@ def hostapd_config(options: Options, password: str, interface: str) -> str:
         f"country_code={options.country}",
         "ieee80211d=1",
         "hw_mode=g",
-        f"channel={options.channel}",
+        f"channel={channel or options.channel}",
         "auth_algs=1",
         "wmm_enabled=1",
         "ignore_broadcast_ssid=0",
@@ -251,6 +299,7 @@ class AccessPoint:
         self._procs: list[subprocess.Popen] = []
         self._lock = threading.RLock()
         self.error: str | None = None
+        self.channel = options.channel
 
     @property
     def running(self) -> bool:
@@ -260,8 +309,11 @@ class AccessPoint:
     def lease_file(self) -> Path:
         return self.run_dir / "dnsmasq.leases"
 
-    def start(self) -> None:
+    def start(self, channel: int | None = None) -> None:
+        """Start (or restart) the network, optionally on another channel."""
         with self._lock:
+            if channel:
+                self.channel = channel
             self._start()
 
     def _start(self) -> None:
@@ -271,7 +323,7 @@ class AccessPoint:
         self.radio.prepare()
         self.radio.add_address(f"{AP_ADDRESS}/{AP_NETWORK.prefixlen}")
         hostapd_conf = self.run_dir / "hostapd.conf"
-        hostapd_conf.write_text(hostapd_config(self.options, self.password, iface))
+        hostapd_conf.write_text(hostapd_config(self.options, self.password, iface, self.channel))
         dnsmasq_conf = self.run_dir / "dnsmasq.conf"
         dnsmasq_conf.write_text(dnsmasq_config(iface, self.lease_file))
         self._procs.append(self.runner.start("hostapd", str(hostapd_conf)))
@@ -283,7 +335,9 @@ class AccessPoint:
         if not self.running:
             self.error = "hostapd or dnsmasq exited; see the app log"
             raise BridgeError(self.error)
-        _LOGGER.info("Wi-Fi network %r is up on %s", self.options.ssid, iface)
+        _LOGGER.info(
+            "Wi-Fi network %r is up on %s, channel %s", self.options.ssid, iface, self.channel
+        )
 
     def stop(self) -> None:
         with self._lock:
@@ -339,7 +393,7 @@ def make_token() -> str:
 
 
 def send_wifi_settings(ssid: str, password: str, host: str = SCALE_SETUP_HOST) -> str:
-    """Send Wi-Fi settings to a scale in setup mode."""
+    """Send Wi-Fi settings to a scale in setup mode and return its reply."""
     query = urllib.parse.urlencode({"ssid": ssid, "custom_password": password})
     request = urllib.request.Request(
         f"http://{host}/scale/setup?{query}",
@@ -347,6 +401,40 @@ def send_wifi_settings(ssid: str, password: str, host: str = SCALE_SETUP_HOST) -
     )
     with urllib.request.urlopen(request, timeout=15) as response:
         return response.read().decode(errors="replace").strip()
+
+
+def fetch_setup_page(host: str = SCALE_SETUP_HOST) -> str:
+    """Fetch the scale's own setup web page, for the log."""
+    with urllib.request.urlopen(f"http://{host}/", timeout=10) as response:
+        return response.read(50_000).decode(errors="replace")
+
+
+@dataclass
+class SetupReply:
+    """The scale's answer to a settings request."""
+
+    accepted: bool
+    error_code: int | None
+    message: str
+    networks: list[str] = field(default_factory=list)
+
+
+def parse_setup_reply(text: str) -> SetupReply:
+    """Read the scale's reply. It looks like JSON but isn't always valid JSON.
+
+    A failure looks like:
+    {"networks": [], "error_code": 2,
+     "error_msg": 'Selected network not found. Please try again.'}
+    """
+    code_match = re.search(r'"?error_code"?\s*:\s*(-?\d+)', text)
+    code = int(code_match.group(1)) if code_match else None
+    msg_match = re.search(r'"?error_msg"?\s*:\s*(["\'])(.*?)\1', text, re.DOTALL)
+    message = msg_match.group(2).strip() if msg_match else ""
+    networks: list[str] = []
+    if block := re.search(r'"?networks"?\s*:\s*\[(.*?)\]', text, re.DOTALL):
+        inner = block.group(1)
+        networks = re.findall(r'"ssid"\s*:\s*"([^"]*)"', inner) or re.findall(r'"([^"]*)"', inner)
+    return SetupReply(code in (None, 0), code, message, networks)
 
 
 class Pairer:
@@ -359,18 +447,21 @@ class Pairer:
         *,
         shares_radio: bool,
         send=send_wifi_settings,
+        fetch_page=fetch_setup_page,
         sleep=None,
     ) -> None:
         self.radio = radio
         self.access_point = access_point
         self.shares_radio = shares_radio
         self._send = send
+        self._fetch_page = fetch_page
         self._sleep = sleep or (lambda seconds: time.sleep(seconds))
         self.status = PairingStatus()
         self._cancel = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._active = False
+        self._bridge_hidden = False
 
     @property
     def busy(self) -> bool:
@@ -404,49 +495,87 @@ class Pairer:
         if state in ("done", "error", "cancelled"):
             self.status.finished = time.time()
 
+    def _make_station(self) -> tuple[Radio, bool]:
+        """Pick the interface that joins the scale's setup network.
+
+        Returns it and whether it is a virtual interface we created. With a
+        single adapter we try a virtual interface so the bridge network stays
+        visible to the scale; if the driver can't do that, the adapter itself
+        is used and the bridge network is off while pairing.
+        """
+        if not self.shares_radio:
+            return self.radio, False
+        try:
+            return self.radio.add_station(STATION_INTERFACE), True
+        except BridgeError as err:
+            _LOGGER.warning(
+                "Can't run a second interface on %s (%s); the bridge network will be "
+                "off while pairing, so the scale may not find it. A second Wi-Fi adapter "
+                "avoids this.",
+                self.radio.interface,
+                err,
+            )
+        self.access_point.stop()
+        self._bridge_hidden = True
+        return self.radio, False
+
     def run(self, ssid: str, password: str, timeout: float) -> None:
         """Pair one scale. Always leaves the access point running again."""
         self._active = True
+        self._bridge_hidden = False
+        station: Radio | None = None
+        created = False
         try:
-            if self.shares_radio:
-                self.access_point.stop()
-            self.radio.prepare()
-            scale = self._find_scale(timeout)
-            if scale is None:
+            station, created = self._make_station()
+            station.prepare()
+            found = self._find_scale(station, timeout)
+            if found is None:
                 return
+            scale, channel = found
             self.status.scale = scale
-            self._join(scale)
+            if (
+                created
+                and channel
+                and channel != self.access_point.channel
+                and self.access_point.running
+            ):
+                # One chip can only be on one channel: move the bridge network to
+                # the scale's channel. The scale finds it by name, on any channel.
+                self._set("joining", f"Moving the bridge network to channel {channel}")
+                self.access_point.start(channel=channel)
+            self._join(station, scale)
+            station.add_address(SCALE_SETUP_CLIENT)
+            self._log_setup_page()
             self._set("sending", f"Sending settings for {ssid!r} to {scale}")
-            self.radio.add_address(SCALE_SETUP_CLIENT)
-            reply = self._send_with_retries(ssid, password)
-            self._set(
-                "done",
-                f"{scale} accepted the settings for {ssid!r}"
-                + (f" (it replied {reply!r})" if reply else ""),
-            )
+            self._send_until_accepted(scale, ssid, password)
+            self._set("done", f"{scale} accepted the settings for {ssid!r}")
         except Exception as err:
             _LOGGER.exception("Pairing failed")
             self._set("error", str(err) or err.__class__.__name__)
         finally:
-            self.radio.disconnect()
-            self.radio.flush()
-            if self.shares_radio:
+            if station is not None:
+                station.disconnect()
+                station.flush()
+                if created:
+                    station.delete()
+            if self.shares_radio and not self.access_point.running:
                 try:
                     self.access_point.start()
                 except BridgeError as err:
                     _LOGGER.error("Could not restart the Wi-Fi network: %s", err)
             self._active = False
 
-    def _find_scale(self, timeout: float) -> str | None:
+    def _find_scale(self, station: Radio, timeout: float) -> tuple[str, int | None] | None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self._cancel.is_set():
                 self._set("cancelled", "Pairing was cancelled")
                 return None
-            scales = sorted({s for s in self.radio.scan() if SCALE_SSID_RE.match(s)})
+            scales = sorted({(s, ch) for s, ch in station.scan() if SCALE_SSID_RE.match(s)})
             if len(scales) > 1:
                 _LOGGER.warning("Several scales in setup mode: %s; using %s", scales, scales[0])
             if scales:
+                _LOGGER.info("Found %s on channel %s", *scales[0])
                 return scales[0]
             self._sleep(3)
         self._set(
@@ -456,24 +585,76 @@ class Pairer:
         )
         return None
 
-    def _join(self, scale: str) -> None:
+    def _join(self, station: Radio, scale: str) -> None:
         self._set("joining", f"Joining {scale}")
-        self.radio.connect_open(scale)
+        station.connect_open(scale)
         for _ in range(15):
-            if self.radio.connected_ssid() == scale:
+            if station.connected_ssid() == scale:
                 return
             self._sleep(1)
         raise BridgeError(f"Could not join {scale}'s setup network")
 
-    def _send_with_retries(self, ssid: str, password: str) -> str:
-        last: Exception | None = None
-        for _ in range(4):
+    def _log_setup_page(self) -> None:
+        """Log what the scale's setup page offers, to learn how it works."""
+        try:
+            page = self._fetch_page()
+        except (urllib.error.URLError, OSError, TimeoutError) as err:
+            _LOGGER.info("Could not read the scale's setup page: %s", err)
+            return
+        paths = sorted(set(re.findall(r"/scale/[A-Za-z0-9_/]+", page)))
+        params = sorted(set(re.findall(r"[?&]([A-Za-z_]+)=", page)))
+        _LOGGER.info(
+            "Scale setup page: %d bytes, paths %s, parameters %s", len(page), paths, params
+        )
+        _LOGGER.debug("Scale setup page:\n%s", page)
+
+    def _send_until_accepted(self, scale: str, ssid: str, password: str) -> None:
+        """Send the settings, retrying while the scale is still scanning."""
+        last_reply: SetupReply | None = None
+        network_errors = 0
+        for attempt in range(1, 9):
+            if self._cancel.is_set():
+                raise BridgeError("Pairing was cancelled")
             try:
-                return self._send(ssid, password)
+                raw = self._send(ssid, password)
             except (urllib.error.URLError, OSError, TimeoutError) as err:
-                last = err
+                network_errors += 1
+                if network_errors >= 4:
+                    raise BridgeError(
+                        f"The scale did not answer at {SCALE_SETUP_HOST}: {err}"
+                    ) from err
                 self._sleep(2)
-        raise BridgeError(f"The scale did not answer at {SCALE_SETUP_HOST}: {last}")
+                continue
+            _LOGGER.info("Scale replied (attempt %d): %s", attempt, raw.replace("\n", " "))
+            reply = parse_setup_reply(raw)
+            if reply.accepted:
+                return
+            last_reply = reply
+            if reply.error_code != SCALE_ERROR_NETWORK_NOT_FOUND:
+                raise BridgeError(
+                    f"{scale} refused the settings: {reply.message or 'no reason given'} "
+                    f"(error {reply.error_code})"
+                )
+            # The scale scans for networks when asked; give it time and retry.
+            self._set(
+                "sending",
+                f"{scale} can't see {ssid!r} yet (it sees: "
+                f"{', '.join(reply.networks) or 'no networks'}); retrying",
+            )
+            self._sleep(5)
+
+        seen = ", ".join(last_reply.networks) if last_reply else ""
+        hint = (
+            " The bridge network was off while pairing because this Wi-Fi adapter can't "
+            "run two interfaces; a second Wi-Fi adapter (the pairing adapter option) "
+            "fixes this."
+            if self._bridge_hidden
+            else " Check the network name, and that it's a 2.4 GHz network within range "
+            "of the scale."
+        )
+        raise BridgeError(
+            f"{scale} couldn't find the network {ssid!r} (it saw: {seen or 'no networks'})." + hint
+        )
 
 
 # --------------------------------------------------------------------------

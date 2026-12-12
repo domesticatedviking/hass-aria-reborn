@@ -1,5 +1,5 @@
 name: Aria Bridge
-version: "0.1.0"
+version: "0.1.1"
 slug: aria_bridge
 description: A private Wi-Fi network for the Fitbit Aria scale, with one-click pairing from Home Assistant
 url: https://github.com/domesticatedviking/hass-aria-reborn
