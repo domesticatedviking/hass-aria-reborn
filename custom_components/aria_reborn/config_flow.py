@@ -63,6 +63,10 @@ PAIR_POLL_INTERVAL = 2
 
 CONF_PAIR_TARGET = "pair_target"
 
+# Choosing the bridge's Wi-Fi adapters.
+CONF_ADAPTER = "interface"
+CONF_PAIRING_ADAPTER = "pairing_interface"
+
 # Erasing weigh-ins.
 CONF_ERASE_PEOPLE = "people"
 CONF_ERASE_SCALE = "scale"
@@ -116,6 +120,79 @@ def _unit_schema(default: str) -> vol.Schema:
     )
 
 
+def _adapter_label(info: dict[str, Any], name: str | None) -> str:
+    adapter = next((a for a in info["adapters"] if a["name"] == name), None)
+    return adapter["label"] if adapter else (name or "none")
+
+
+def _adapter_options(
+    info: dict[str, Any],
+) -> tuple[list[SelectOptionDict], list[SelectOptionDict]]:
+    """Dropdown entries for the network and pairing adapters."""
+    usable = [
+        {
+            **a,
+            "label": a["label"]
+            + (" (Wi-Fi set up for Home Assistant)" if a.get("reserved") else ""),
+        }
+        for a in info["adapters"]
+        if a["usable"]
+    ]
+    app = info["app_setting"]
+    active = info["active"]
+    choice = info["choice"]
+
+    if app["interface"] == "auto":
+        network_app = "Automatic"
+        if choice["interface"] == "app":
+            network_app += f" (now {active['interface'] or 'no adapter available'})"
+    else:
+        network_app = f"The app's setting ({app['interface']})"
+    network = [SelectOptionDict(value="app", label=network_app)]
+    network += [SelectOptionDict(value=a["mac"], label=a["label"]) for a in usable]
+
+    setting = app["pairing_interface"]
+    if setting == "auto":
+        pairing_app = "Automatic"
+        if choice["pairing_interface"] == "app":
+            pairing_app += f" (now {active['pairing_interface'] or 'the same adapter'})"
+    elif setting.lower() == "none":
+        pairing_app = "The app's setting (the same adapter)"
+    else:
+        pairing_app = f"The app's setting ({setting})"
+    pairing = [
+        SelectOptionDict(value="app", label=pairing_app),
+        SelectOptionDict(value="same", label="The same adapter as the network"),
+    ]
+    pairing += [SelectOptionDict(value=a["mac"], label=a["label"]) for a in usable]
+
+    # Keep a saved choice selectable even if that adapter is gone for now.
+    for options, key in ((network, "interface"), (pairing, "pairing_interface")):
+        value = choice[key]
+        if value not in {o["value"] for o in options}:
+            options.append(SelectOptionDict(value=value, label=f"{value} (not available)"))
+    return network, pairing
+
+
+def _adapter_summary(info: dict[str, Any]) -> dict[str, str]:
+    """Placeholders describing the bridge's adapters."""
+    active = info["active"]
+    unavailable = [f"- {a['label']}: {a['problem']}" for a in info["adapters"] if not a["usable"]]
+    status = info.get("error") or ""
+    if info.get("notes"):
+        status = " ".join([*info["notes"], status]).strip()
+    return {
+        "network": _adapter_label(info, active["interface"]),
+        "pairing": (
+            _adapter_label(info, active["pairing_interface"])
+            if active["pairing_interface"]
+            else "the same adapter"
+        ),
+        "status": status or "The network is running.",
+        "unavailable": "\n".join(unavailable) or "None.",
+    }
+
+
 class AriaRebornConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up the integration; scales are discovered when they first upload."""
 
@@ -154,7 +231,9 @@ class AriaRebornOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose what to do."""
-        return self.async_show_menu(step_id="init", menu_options=["units", "pair", "erase"])
+        return self.async_show_menu(
+            step_id="init", menu_options=["units", "pair", "adapters", "erase"]
+        )
 
     async def async_step_units(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Change the units shown on the scale's display."""
@@ -162,6 +241,59 @@ class AriaRebornOptionsFlow(OptionsFlow):
             return self.async_create_entry(data={**self.config_entry.options, **user_input})
         current = self.config_entry.options.get(CONF_SCALE_UNIT, DEFAULT_SCALE_UNIT)
         return self.async_show_form(step_id="units", data_schema=_unit_schema(current))
+
+    async def async_step_adapters(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose which Wi-Fi adapters the bridge uses."""
+        client = BridgeClient(self.hass)
+        if user_input is not None:
+            try:
+                info = await client.set_adapters(
+                    user_input[CONF_ADAPTER], user_input[CONF_PAIRING_ADAPTER]
+                )
+            except BridgeUnavailable as err:
+                return self.async_abort(
+                    reason="adapters_rejected", description_placeholders={"message": str(err)}
+                )
+            if info.get("error") or not info.get("running"):
+                return self.async_abort(
+                    reason="adapters_failed",
+                    description_placeholders={
+                        **_adapter_summary(info),
+                        "message": info.get("error") or "see the app's log.",
+                    },
+                )
+            return self.async_abort(
+                reason="adapters_saved", description_placeholders=_adapter_summary(info)
+            )
+
+        try:
+            info = await client.adapters()
+        except BridgeUnavailable as err:
+            if err.status == 404:
+                return self.async_abort(reason="bridge_outdated")
+            return self.async_abort(reason="bridge_not_found")
+
+        network_options, pairing_options = _adapter_options(info)
+        choice = info["choice"]
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_ADAPTER, default=choice["interface"]): SelectSelector(
+                    SelectSelectorConfig(options=network_options, mode=SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Required(
+                    CONF_PAIRING_ADAPTER, default=choice["pairing_interface"]
+                ): SelectSelector(
+                    SelectSelectorConfig(options=pairing_options, mode=SelectSelectorMode.DROPDOWN)
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="adapters",
+            data_schema=schema,
+            description_placeholders=_adapter_summary(info),
+        )
 
     async def async_step_erase(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Erase recorded weigh-ins, keeping profiles, settings and pairing."""

@@ -55,6 +55,17 @@ STATION_INTERFACE = "ariasta0"
 # The scale's reply when it can't see the network it was given.
 SCALE_ERROR_NETWORK_NOT_FOUND = 2
 
+SYS_NET = Path("/sys/class/net")
+
+# Friendly names for built-in Wi-Fi chips, by kernel driver.
+BUILTIN_CHIPS = {
+    "brcmfmac": "Broadcom",
+    "iwlwifi": "Intel",
+    "ath9k": "Qualcomm Atheros",
+    "ath10k_pci": "Qualcomm Atheros",
+    "rtw88_8822ce": "Realtek",
+}
+
 API_HOST = "127.0.0.1"
 API_PORT = 8732
 
@@ -77,7 +88,7 @@ class Options:
     password: str = ""
     country: str = "US"
     channel: int = 6
-    interface: str = "wlan0"
+    interface: str = "auto"
     pairing_interface: str = ""
     wpa_compatibility: bool = False
     home_assistant_url: str = "http://127.0.0.1:8123"
@@ -99,8 +110,8 @@ class Options:
             raise BridgeError("country must be a two-letter code such as US or GB")
         if not 1 <= self.channel <= 13:
             raise BridgeError("channel must be between 1 and 13 (2.4 GHz)")
-        if self.pairing_interface == self.interface:
-            self.pairing_interface = ""
+        self.interface = self.interface.strip() or "auto"
+        self.pairing_interface = self.pairing_interface.strip()
 
 
 def load_or_create_password(options: Options, data_dir: Path) -> str:
@@ -238,6 +249,344 @@ def parse_scan(output: str) -> list[tuple[str, int | None]]:
     return networks
 
 
+# --------------------------------------------------------------------------
+# Choosing Wi-Fi adapters
+
+
+@dataclass
+class Adapter:
+    """A Wi-Fi adapter, as found on the system."""
+
+    name: str
+    mac: str
+    usb: bool
+    description: str
+    ap_capable: bool
+    # Why Home Assistant needs this adapter for itself, if it does.
+    in_use: str | None = None
+    # Wi-Fi is set up on it in Home Assistant, but not connected: automatic
+    # selection leaves it alone; choosing it explicitly is allowed.
+    reserved: str | None = None
+
+    @property
+    def usable(self) -> bool:
+        return self.ap_capable and self.in_use is None
+
+    @property
+    def free(self) -> bool:
+        """Usable, and fine to pick automatically."""
+        return self.usable and self.reserved is None
+
+    @property
+    def label(self) -> str:
+        return f"{self.name}: {'USB' if self.usb else 'built-in'}, {self.description}"
+
+    @property
+    def problem(self) -> str | None:
+        """Why the bridge can't use this adapter, or None."""
+        if self.in_use:
+            return self.in_use
+        if not self.ap_capable:
+            return "can't run a Wi-Fi network (no access-point mode on 2.4 GHz)"
+        return None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            **asdict(self),
+            "label": self.label,
+            "usable": self.usable,
+            "free": self.free,
+            "problem": self.problem,
+        }
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _usb_device_dir(device: Path) -> Path | None:
+    """The USB device directory above a network device in sysfs, if any."""
+    for directory in (device, *device.parents):
+        if (directory / "idVendor").exists():
+            return directory
+        if directory.name in ("devices", "sys", ""):
+            break
+    return None
+
+
+def supports_access_point(phy_info: str) -> bool:
+    """Whether ``iw phy X info`` lists AP mode and a 2.4 GHz channel."""
+    modes = re.search(r"Supported interface modes:\n((?:\s+\* .*\n?)+)", phy_info)
+    has_ap = bool(modes) and re.search(r"^\s+\* AP$", modes.group(1), re.MULTILINE) is not None
+    channels = re.findall(r"^\s*\* 24\d\d(?:\.\d+)? MHz.*$", phy_info, re.MULTILINE)
+    has_24ghz = any("disabled" not in line for line in channels)
+    return has_ap and has_24ghz
+
+
+def _networkmanager_states(runner: Runner) -> dict[str, str]:
+    out = runner.run("nmcli", "-t", "-f", "DEVICE,STATE", "device", check=False)
+    states = {}
+    for line in out.splitlines():
+        device, _, state = line.partition(":")
+        states[device] = state
+    return states
+
+
+def _networkmanager_wifi_profiles(runner: Runner) -> set[str]:
+    """Interfaces that have a Wi-Fi connection set to connect automatically."""
+    out = runner.run("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show", check=False)
+    interfaces = set()
+    for line in out.splitlines():
+        uuid, _, kind = line.partition(":")
+        if kind != "802-11-wireless":
+            continue
+        details = runner.run(
+            "nmcli",
+            "-g",
+            "connection.interface-name,connection.autoconnect",
+            "connection",
+            "show",
+            uuid,
+            check=False,
+        ).splitlines()
+        if len(details) >= 2 and details[0] and details[1] == "yes":
+            interfaces.add(details[0])
+    return interfaces
+
+
+def discover_adapters(
+    runner: Runner, sys_net: Path = SYS_NET, ours: frozenset[str] = frozenset()
+) -> list[Adapter]:
+    """Find the Wi-Fi adapters, and which ones Home Assistant needs.
+
+    ``ours`` are the interfaces the bridge is running; they aren't checked for
+    use by Home Assistant (they have the bridge's address and are unmanaged).
+    """
+    try:
+        names = sorted(p.name for p in sys_net.iterdir())
+    except OSError:
+        return []
+    wireless = [
+        n
+        for n in names
+        if n != STATION_INTERFACE
+        and ((sys_net / n / "wireless").exists() or (sys_net / n / "phy80211").exists())
+    ]
+    if not wireless:
+        return []
+    states = _networkmanager_states(runner)
+    profiles = _networkmanager_wifi_profiles(runner)
+
+    adapters = []
+    for name in wireless:
+        path = sys_net / name
+        device = (path / "device").resolve()
+        driver = (path / "device" / "driver").resolve().name if (path / "device").exists() else ""
+        usb_dir = _usb_device_dir(device) if (path / "device").exists() else None
+        if usb_dir is not None:
+            names = (_read(usb_dir / "manufacturer"), _read(usb_dir / "product"))
+            description = " ".join(n for n in names if n) or (
+                f"USB ID {_read(usb_dir / 'idVendor')}:{_read(usb_dir / 'idProduct')}"
+            )
+        else:
+            description = BUILTIN_CHIPS.get(driver) or (f"driver {driver}" if driver else "unknown")
+        phy = _read(path / "phy80211" / "name")
+        info = runner.run("iw", "phy", phy, "info", check=False) if phy else ""
+
+        in_use = reserved = None
+        if name not in ours:
+            out = runner.run("ip", "-4", "-o", "addr", "show", "dev", name, check=False)
+            addresses = re.findall(r"inet (\S+)", out)
+            foreign = [a for a in addresses if ipaddress.ip_interface(a).ip not in AP_NETWORK]
+            state = states.get(name, "")
+            if foreign:
+                in_use = f"is in use by Home Assistant (address {', '.join(foreign)})"
+            elif state.startswith("connect"):
+                in_use = "is in use by Home Assistant's network connection"
+            elif name in profiles:
+                reserved = "is set up for Home Assistant's own Wi-Fi (Settings > System > Network)"
+
+        adapters.append(
+            Adapter(
+                name=name,
+                mac=_read(path / "address").lower(),
+                usb=usb_dir is not None,
+                description=description,
+                ap_capable=supports_access_point(info),
+                in_use=in_use,
+                reserved=reserved,
+            )
+        )
+    return adapters
+
+
+@dataclass
+class AdapterChoice:
+    """Adapters chosen in Home Assistant, and the last automatic picks.
+
+    ``interface`` is "app" (follow the app's option) or a MAC address;
+    ``pairing_interface`` is "app", "same" or a MAC address. Automatic picks
+    are remembered by MAC address, because USB adapters' names (wlan1,
+    wlan2) can swap between restarts.
+    """
+
+    interface: str = "app"
+    pairing_interface: str = "app"
+    remembered: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, path: Path) -> AdapterChoice:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return cls()
+        return cls(
+            interface=str(data.get("interface") or "app"),
+            pairing_interface=str(data.get("pairing_interface") or "app"),
+            remembered={k: str(v) for k, v in (data.get("remembered") or {}).items()},
+        )
+
+    def save(self, path: Path) -> None:
+        path.write_text(json.dumps(asdict(self)))
+
+
+@dataclass
+class Selection:
+    """The adapters to use, and anything worth telling the user."""
+
+    ap: Adapter | None
+    pair: Adapter | None  # None: pair with the network's own adapter
+    error: str | None = None
+    notes: list[str] = field(default_factory=list)
+    ap_automatic: bool = False
+    pair_automatic: bool = False
+
+
+def _find(adapters: list[Adapter], key: str | None) -> Adapter | None:
+    if not key:
+        return None
+    key = key.lower()
+    return next((a for a in adapters if key in (a.name.lower(), a.mac)), None)
+
+
+def _rank(adapter: Adapter) -> tuple[bool, str]:
+    # USB adapters first: someone plugged them in for this, and they usually
+    # have the better antenna. Then by name, for a stable order.
+    return (not adapter.usb, adapter.name)
+
+
+def no_adapter_message(adapters: list[Adapter]) -> str:
+    if not adapters:
+        return (
+            "No Wi-Fi adapter was found. Plug in a USB Wi-Fi adapter that supports "
+            "access-point mode."
+        )
+    reasons = "; ".join(f"{a.name} {a.problem or a.reserved}" for a in adapters)
+    return (
+        f"No Wi-Fi adapter is free to run the scale's network ({reasons}). Plug in a USB "
+        "Wi-Fi adapter, or connect Home Assistant by Ethernet and turn off its Wi-Fi "
+        "under Settings > System > Network."
+    )
+
+
+def select_adapters(adapters: list[Adapter], options: Options, choice: AdapterChoice) -> Selection:
+    """Decide which adapters run the network and pair scales.
+
+    The choice made in Home Assistant wins, then the app's options, then an
+    automatic pick that prefers a free USB adapter and sticks to the adapter
+    picked last time.
+    """
+    notes: list[str] = []
+    ap: Adapter | None = None
+    ap_automatic = False
+
+    if choice.interface != "app":
+        chosen = _find(adapters, choice.interface)
+        if chosen is not None and chosen.usable:
+            ap = chosen
+        else:
+            why = chosen.problem if chosen else "is not connected"
+            name = chosen.name if chosen else choice.interface
+            notes.append(
+                f"The adapter chosen in Home Assistant ({name}) {why}; "
+                "using the app's setting instead."
+            )
+    if ap is None and options.interface != "auto":
+        named = _find(adapters, options.interface)
+        if named is None:
+            return Selection(
+                None,
+                None,
+                f"Wi-Fi adapter {options.interface} was not found. Set the app's Wi-Fi "
+                "adapter option to auto, or choose an adapter in Home Assistant.",
+                notes,
+            )
+        if named.in_use or not named.ap_capable:
+            return Selection(
+                None,
+                None,
+                f"{named.name} {named.problem}. Choose another adapter, or set the app's "
+                "Wi-Fi adapter option to auto.",
+                notes,
+            )
+        ap = named
+    if ap is None:
+        remembered = _find(adapters, choice.remembered.get("interface"))
+        free = sorted((a for a in adapters if a.free), key=_rank)
+        if remembered is not None and remembered.free:
+            ap = remembered
+        elif free:
+            ap = free[0]
+        else:
+            return Selection(None, None, no_adapter_message(adapters), notes)
+        ap_automatic = True
+
+    others = sorted((a for a in adapters if a.free and a.mac != ap.mac), key=_rank)
+    pair: Adapter | None = None
+    pair_automatic = False
+    decided = False
+    if choice.pairing_interface == "same":
+        decided = True
+    elif choice.pairing_interface != "app":
+        chosen = _find(adapters, choice.pairing_interface)
+        if chosen is not None and chosen.mac == ap.mac:
+            decided = True
+        elif chosen is not None and chosen.usable:
+            pair, decided = chosen, True
+        else:
+            why = chosen.problem if chosen else "is not connected"
+            notes.append(
+                f"The pairing adapter chosen in Home Assistant "
+                f"({chosen.name if chosen else choice.pairing_interface}) {why}; using the "
+                "app's setting instead."
+            )
+    if not decided:
+        setting = options.pairing_interface
+        if setting.lower() == "none":
+            pass
+        elif setting and setting.lower() != "auto":
+            named = _find(adapters, setting)
+            if named is not None and named.mac == ap.mac:
+                pass
+            elif named is not None and named.usable:
+                pair = named
+            else:
+                why = named.problem if named else "was not found"
+                notes.append(f"Pairing adapter {setting} {why}; pairing uses {ap.name} instead.")
+        else:
+            remembered = _find(adapters, choice.remembered.get("pairing_interface"))
+            if remembered is not None and remembered in others:
+                pair = remembered
+            elif others:
+                pair = others[0]
+            pair_automatic = pair is not None
+
+    return Selection(ap, pair, None, notes, ap_automatic, pair_automatic)
+
+
 def hostapd_config(
     options: Options, password: str, interface: str, channel: int | None = None
 ) -> str:
@@ -289,7 +638,7 @@ class AccessPoint:
     """hostapd and dnsmasq on one interface."""
 
     def __init__(
-        self, runner: Runner, radio: Radio, options: Options, password: str, run_dir: Path
+        self, runner: Runner, radio: Radio | None, options: Options, password: str, run_dir: Path
     ) -> None:
         self.runner = runner
         self.radio = radio
@@ -319,6 +668,9 @@ class AccessPoint:
     def _start(self) -> None:
         self._stop()
         self.error = None
+        if self.radio is None:
+            self.error = "No Wi-Fi adapter is available for the scale's network"
+            raise BridgeError(self.error)
         iface = self.radio.interface
         self.radio.prepare()
         self.radio.add_address(f"{AP_ADDRESS}/{AP_NETWORK.prefixlen}")
@@ -352,7 +704,8 @@ class AccessPoint:
                 except subprocess.TimeoutExpired:
                     proc.kill()
         self._procs.clear()
-        self.radio.flush()
+        if self.radio is not None:
+            self.radio.flush()
 
     def clients(self) -> list[dict[str, str]]:
         """Devices with a DHCP lease on the bridge."""
@@ -442,7 +795,7 @@ class Pairer:
 
     def __init__(
         self,
-        radio: Radio,
+        radio: Radio | None,
         access_point: AccessPoint,
         *,
         shares_radio: bool,
@@ -472,6 +825,11 @@ class Pairer:
         with self._lock:
             if self.busy:
                 raise BridgeError("Pairing is already in progress")
+            if self.radio is None:
+                raise BridgeError(
+                    "There's no Wi-Fi adapter to pair with; see the app's log or the "
+                    "Wi-Fi adapters settings in Home Assistant"
+                )
             self._cancel.clear()
             self._active = True
             self.status = PairingStatus(
@@ -496,6 +854,7 @@ class Pairer:
             self.status.finished = time.time()
 
     def _make_station(self) -> tuple[Radio, bool]:
+        assert self.radio is not None
         """Pick the interface that joins the scale's setup network.
 
         Returns it and whether it is a virtual interface we created. With a
@@ -725,32 +1084,229 @@ def make_proxy_handler(upstream: str) -> type[BaseHTTPRequestHandler]:
 
 
 class Bridge:
-    """Ties the pieces together."""
+    """Ties the pieces together, and picks the Wi-Fi adapters to use."""
 
-    def __init__(self, options: Options, password: str, runner: Runner, run_dir: Path) -> None:
+    def __init__(
+        self,
+        options: Options,
+        password: str,
+        runner: Runner,
+        run_dir: Path,
+        data_dir: Path | None = None,
+        sys_net: Path = SYS_NET,
+    ) -> None:
         self.options = options
         self.password = password
-        self.ap_radio = Radio(runner, options.interface)
-        self.pair_radio = (
-            Radio(runner, options.pairing_interface) if options.pairing_interface else self.ap_radio
+        self.runner = runner
+        self.sys_net = sys_net
+        self.choice_file = (data_dir or run_dir) / "adapters.json"
+        self.choice = AdapterChoice.load(self.choice_file)
+        self.adapters: list[Adapter] = []
+        self.selection: Selection | None = None
+        self.ap_radio: Radio | None = None
+        self.pair_radio: Radio | None = None
+        self.access_point = AccessPoint(runner, None, options, password, run_dir)
+        self.pairer = Pairer(None, self.access_point, shares_radio=True)
+        self._lock = threading.RLock()
+        self._last_report: tuple[Any, ...] | None = None
+
+    # -- adapters -----------------------------------------------------------
+
+    @property
+    def _ours(self) -> frozenset[str]:
+        return frozenset(r.interface for r in (self.ap_radio, self.pair_radio) if r)
+
+    def use(self, interface: str | None, pairing_interface: str | None = None) -> bool:
+        """Run the network on these interfaces, moving it off the old ones.
+
+        Returns whether anything changed. The network isn't started here.
+        """
+        pair_name = (pairing_interface or interface) if interface else None
+        with self._lock:
+            current = (
+                self.ap_radio.interface if self.ap_radio else None,
+                self.pair_radio.interface if self.pair_radio else None,
+            )
+            if current == (interface, pair_name):
+                return False
+            self.access_point.stop()
+            for name in self._ours - {interface, pair_name}:
+                Radio(self.runner, name).give_back_to_networkmanager()
+            self.ap_radio = Radio(self.runner, interface) if interface else None
+            if pair_name is None or pair_name == interface:
+                self.pair_radio = self.ap_radio
+            else:
+                self.pair_radio = Radio(self.runner, pair_name)
+            for radio in {r.interface: r for r in (self.ap_radio, self.pair_radio) if r}.values():
+                radio.take_from_networkmanager()
+            self.access_point.radio = self.ap_radio
+            self.pairer.radio = self.pair_radio
+            self.pairer.shares_radio = self.pair_radio is self.ap_radio
+            return True
+
+    def refresh(self) -> Selection | None:
+        """Find the adapters, pick the ones to use, and (re)start the network."""
+        with self._lock:
+            if self.pairer.busy:
+                return self.selection
+            self.adapters = discover_adapters(self.runner, self.sys_net, self._ours)
+            selection = select_adapters(self.adapters, self.options, self.choice)
+            self.selection = selection
+
+            remembered = dict(self.choice.remembered)
+            if selection.ap_automatic and selection.ap:
+                remembered["interface"] = selection.ap.mac
+            if selection.pair_automatic and selection.pair:
+                remembered["pairing_interface"] = selection.pair.mac
+            if remembered != self.choice.remembered:
+                self.choice.remembered = remembered
+                self._save_choice()
+
+            self._report(selection)
+            self.use(
+                selection.ap.name if selection.ap else None,
+                selection.pair.name if selection.pair else None,
+            )
+            if self.ap_radio is not None and not self.access_point.running:
+                try:
+                    self.access_point.start()
+                except BridgeError as err:
+                    _LOGGER.error("%s", err)
+            return selection
+
+    def check(self) -> None:
+        """Called every few seconds: follow adapters coming and going."""
+        if self.pairer.busy:
+            return
+        gone = [
+            r.interface
+            for r in (self.ap_radio, self.pair_radio)
+            if r is not None and not (self.sys_net / r.interface).exists()
+        ]
+        if gone:
+            _LOGGER.warning("Wi-Fi adapter %s was removed", ", ".join(sorted(set(gone))))
+        if self.ap_radio is None or gone:
+            self.refresh()
+        elif not self.access_point.running:
+            _LOGGER.warning("Wi-Fi network stopped unexpectedly; restarting it")
+            try:
+                self.access_point.start()
+            except BridgeError as err:
+                _LOGGER.error("%s", err)
+
+    def _save_choice(self) -> None:
+        try:
+            self.choice.save(self.choice_file)
+        except OSError as err:
+            _LOGGER.warning("Could not save the adapter choice: %s", err)
+
+    def _report(self, selection: Selection) -> None:
+        """Log the adapters and the choice, when either changes."""
+        report = (
+            tuple((a.name, a.mac, a.problem) for a in self.adapters),
+            selection.ap.name if selection.ap else None,
+            selection.pair.name if selection.pair else None,
+            selection.error,
+            tuple(selection.notes),
         )
-        self.access_point = AccessPoint(runner, self.ap_radio, options, password, run_dir)
-        self.pairer = Pairer(
-            self.pair_radio,
-            self.access_point,
-            shares_radio=self.pair_radio is self.ap_radio,
-        )
+        if report == self._last_report:
+            return
+        self._last_report = report
+        for adapter in self.adapters:
+            _LOGGER.info(
+                "Wi-Fi adapter %s (%s): %s",
+                adapter.label,
+                adapter.mac,
+                adapter.problem or adapter.reserved or "free",
+            )
+        for note in selection.notes:
+            _LOGGER.warning("%s", note)
+        if selection.error:
+            _LOGGER.error("%s", selection.error)
+            return
+        assert selection.ap is not None
+        how = "chosen automatically" if selection.ap_automatic else "as configured"
+        _LOGGER.info("Running the scale's network on %s (%s)", selection.ap.label, how)
+        if selection.pair:
+            _LOGGER.info("Pairing with %s, so the network stays up", selection.pair.label)
+
+    def adapters_info(self, rediscover: bool = True) -> dict[str, Any]:
+        """The adapters and the choices, for the integration's settings."""
+        with self._lock:
+            if rediscover and not self.pairer.busy:
+                self.adapters = discover_adapters(self.runner, self.sys_net, self._ours)
+            selection = self.selection
+            return {
+                "adapters": [a.as_dict() for a in self.adapters],
+                "app_setting": {
+                    "interface": self.options.interface,
+                    "pairing_interface": self.options.pairing_interface or "auto",
+                },
+                "choice": {
+                    "interface": self.choice.interface,
+                    "pairing_interface": self.choice.pairing_interface,
+                },
+                "active": {
+                    "interface": self.ap_radio.interface if self.ap_radio else None,
+                    "pairing_interface": (
+                        self.pair_radio.interface
+                        if self.pair_radio is not None and self.pair_radio is not self.ap_radio
+                        else None
+                    ),
+                },
+                "automatic": {
+                    "interface": bool(selection and selection.ap_automatic),
+                    "pairing_interface": bool(selection and selection.pair_automatic),
+                },
+                "running": self.access_point.running,
+                "error": (selection.error if selection else None) or self.access_point.error,
+                "notes": list(selection.notes) if selection else [],
+            }
+
+    def choose_adapters(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Save the adapters chosen in Home Assistant and switch to them."""
+        with self._lock:
+            if self.pairer.busy:
+                raise BridgeError("A scale is being paired; try again when it's finished")
+            self.adapters = discover_adapters(self.runner, self.sys_net, self._ours)
+
+            def resolve(value: Any, allowed: tuple[str, ...]) -> str:
+                value = str(value or "app")
+                if value in allowed:
+                    return value
+                adapter = _find(self.adapters, value)
+                if adapter is None:
+                    raise BridgeError(f"Wi-Fi adapter {value} was not found")
+                if not adapter.usable:
+                    raise BridgeError(f"{adapter.name} {adapter.problem}")
+                return adapter.mac
+
+            interface = resolve(request.get("interface"), ("app",))
+            pairing = resolve(request.get("pairing_interface"), ("app", "same"))
+            if pairing not in ("app", "same") and pairing == interface:
+                pairing = "same"
+            self.choice.interface = interface
+            self.choice.pairing_interface = pairing
+            self._save_choice()
+            _LOGGER.info(
+                "Adapter choice from Home Assistant: network %s, pairing %s", interface, pairing
+            )
+            self.refresh()
+            return self.adapters_info(rediscover=False)
+
+    # -- status and pairing -------------------------------------------------
 
     def status(self) -> dict[str, Any]:
+        selection = self.selection
         return {
-            "version": 1,
+            "version": 2,
             "network": {
                 "ssid": self.options.ssid,
                 "password": self.password,
-                "interface": self.options.interface,
-                "pairing_interface": self.pair_radio.interface,
+                "interface": self.ap_radio.interface if self.ap_radio else None,
+                "pairing_interface": self.pair_radio.interface if self.pair_radio else None,
                 "running": self.access_point.running,
-                "error": self.access_point.error,
+                "error": (selection.error if selection else None) or self.access_point.error,
                 "clients": self.access_point.clients(),
             },
             "pairing": asdict(self.pairer.status),
@@ -782,6 +1338,8 @@ def make_api_handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             if self.path == "/status":
                 self._json(HTTPStatus.OK, bridge.status())
+            elif self.path == "/adapters":
+                self._json(HTTPStatus.OK, bridge.adapters_info())
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -802,6 +1360,11 @@ def make_api_handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
             elif self.path == "/pair/cancel":
                 bridge.pairer.cancel()
                 self._json(HTTPStatus.OK, bridge.status())
+            elif self.path == "/adapters":
+                try:
+                    self._json(HTTPStatus.OK, bridge.choose_adapters(body))
+                except BridgeError as err:
+                    self._json(HTTPStatus.CONFLICT, {"error": str(err)})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -834,73 +1397,43 @@ def main() -> None:
 
     run_dir = Path("/tmp/aria-bridge")
     run_dir.mkdir(exist_ok=True)
-    password = load_or_create_password(options, Path("/data"))
+    data_dir = Path("/data")
+    password = load_or_create_password(options, data_dir)
     runner = Runner()
-    bridge = Bridge(options, password, runner, run_dir)
-
-    radios = {
-        bridge.ap_radio.interface: bridge.ap_radio,
-        bridge.pair_radio.interface: bridge.pair_radio,
-    }
-    for radio in radios.values():
-        if not radio.exists():
-            _LOGGER.error(
-                "Wi-Fi interface %s was not found. Check the interface option; "
-                "a USB adapter is usually wlan1.",
-                radio.interface,
-            )
-            raise SystemExit(1)
-        foreign = [
-            a for a in radio.ipv4_addresses() if ipaddress.ip_interface(a).ip not in AP_NETWORK
-        ]
-        if foreign:
-            _LOGGER.error(
-                "%s is in use as a network connection (%s). Aria Reborn Wi-Fi Bridge needs a Wi-Fi "
-                "adapter Home Assistant isn't using: connect Home Assistant by Ethernet "
-                "and turn off its Wi-Fi under Settings > System > Network, or use a USB "
-                "Wi-Fi adapter.",
-                radio.interface,
-                ", ".join(foreign),
-            )
-            raise SystemExit(1)
-
-    for radio in radios.values():
-        radio.take_from_networkmanager()
+    bridge = Bridge(options, password, runner, run_dir, data_dir)
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
 
+    # The API runs even without a usable adapter, so Home Assistant can show
+    # the adapters and why none could be used.
     proxy = _FreebindServer((AP_ADDRESS, 80), make_proxy_handler(options.home_assistant_url))
     api = _FreebindServer((API_HOST, API_PORT), make_api_handler(bridge))
     serve(proxy)
     serve(api)
 
     try:
-        bridge.access_point.start()
-        _LOGGER.info(
-            "Ready. Pair a scale from Home Assistant: Settings > Devices & services > "
-            "Aria Reborn > Configure > Pair a scale."
-        )
+        bridge.refresh()
+        if bridge.access_point.running:
+            _LOGGER.info(
+                "Ready. Pair a scale from Home Assistant: Settings > Devices & services > "
+                "Aria Reborn > Configure > Pair a scale."
+            )
+        else:
+            _LOGGER.warning(
+                "Waiting for a usable Wi-Fi adapter. Choose one under Settings > Devices "
+                "& services > Aria Reborn > Configure > Wi-Fi adapters, or plug one in."
+            )
         while not stop.wait(10):
-            # Restart the network if hostapd or dnsmasq died (not while pairing).
-            if not bridge.pairer.busy and not bridge.access_point.running:
-                _LOGGER.warning("Wi-Fi network stopped unexpectedly; restarting it")
-                try:
-                    bridge.access_point.start()
-                except BridgeError as err:
-                    _LOGGER.error("%s", err)
-    except BridgeError as err:
-        _LOGGER.error("%s", err)
-        raise SystemExit(1) from err
+            bridge.check()
     finally:
         _LOGGER.info("Stopping")
         bridge.pairer.cancel()
         bridge.access_point.stop()
         proxy.shutdown()
         api.shutdown()
-        for radio in radios.values():
-            radio.give_back_to_networkmanager()
+        bridge.use(None)
 
 
 if __name__ == "__main__":

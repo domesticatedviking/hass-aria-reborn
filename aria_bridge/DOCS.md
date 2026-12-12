@@ -10,24 +10,29 @@ which network to join, with no laptop needed.
 
 ## What you need
 
-- Home Assistant OS on hardware with Wi-Fi (a Raspberry Pi 3, 4 or 5 is
-  ideal), **connected to your network by Ethernet**, or a USB Wi-Fi adapter
-  that supports access-point mode (MediaTek MT7610U, MT7612U and RT5370 work
-  well; many Realtek adapters don't).
+- Home Assistant OS, and a Wi-Fi adapter that Home Assistant isn't using for
+  its own connection. Either:
+  - the built-in Wi-Fi (a Raspberry Pi 3, 4 or 5 is ideal), with Home
+    Assistant **connected to your network by Ethernet**, or
+  - a USB Wi-Fi adapter that supports access-point mode, if Home Assistant
+    connects over Wi-Fi or you want better range. MediaTek MT7610U, MT7612U
+    and RT5370 adapters work well; many Realtek adapters don't.
 - The **Aria Reborn** integration, installed and set up.
 - Don't run this together with the **Aria Reborn Redirect Proxy** app: both use
   port 80. This app replaces it.
 
 ## Setup
 
-1. **Free up the Wi-Fi adapter.** Go to **Settings → System → Network**. If
-   Wi-Fi (wlan0) is listed with a connection, turn it off; Home Assistant must
-   be using Ethernet. The app refuses to start if Home Assistant still uses
-   the adapter, so you can't cut Home Assistant off by mistake.
+1. **Have a free Wi-Fi adapter.** If Home Assistant is on Ethernet and you
+   don't use its Wi-Fi, turn the Wi-Fi off under **Settings → System →
+   Network**. If Home Assistant connects over Wi-Fi, plug in a USB Wi-Fi
+   adapter instead (see [Home Assistant already uses its Wi-Fi](#home-assistant-already-uses-its-wi-fi)).
+   The app never takes an adapter Home Assistant is connected through, so you
+   can't cut Home Assistant off by mistake.
 2. **Set your country** in the app's **Configuration** tab (for example
    `US`, `GB`, `DE`). This sets the legal Wi-Fi channels and power.
-3. **Start the app** and check the **Log** tab for
-   `Wi-Fi network 'AriaBridge' is up`.
+3. **Start the app** and check the **Log** tab. It lists the Wi-Fi adapters
+   it found, which one it picked, and then `Wi-Fi network 'AriaBridge' is up`.
 4. **Check the network exists:** your phone should list a Wi-Fi network
    called **AriaBridge**. You don't need to join it.
 5. **Pair the scale:** go to **Settings → Devices & services → Fitbit Aria
@@ -37,6 +42,56 @@ which network to join, with no laptop needed.
 
 Until step 5, the scale keeps working on whatever network it was using.
 
+## Choosing the Wi-Fi adapter
+
+By default the app picks an adapter automatically:
+
+- It only considers adapters that can run a Wi-Fi network (access-point
+  mode on 2.4 GHz) and that Home Assistant isn't using. It also skips
+  adapters with Wi-Fi set up under **Settings → System → Network**, even if
+  they aren't connected right now. You can still choose one of those
+  yourself.
+- It prefers a USB adapter over the built-in one.
+- If a second free adapter exists, it's used for pairing, so the scale's
+  network stays up while pairing.
+- It remembers the adapters it picked by their MAC address, so it keeps
+  using the same USB adapter even if a restart or another USB port gives it
+  a different name (wlan1, wlan2).
+- If an adapter is unplugged, it picks again within about 10 seconds. A newly
+  plugged-in adapter is only picked up when there's no network running, so
+  the network doesn't jump between adapters.
+
+To choose for yourself, go to **Settings → Devices & services → Aria Reborn →
+Configure → Wi-Fi adapters**. The dropdowns list only adapters the app can
+use, and the dialog says why any others can't be used. Your choice takes
+priority over the app's options and is kept across restarts; the app
+restarts its network on the new adapter straight away.
+
+You can also set the adapter in the app's **Configuration** tab, by name or
+by MAC address. That's used when the choice in Home Assistant is
+**Automatic** or the app's setting.
+
+### Home Assistant already uses its Wi-Fi
+
+If Home Assistant connects to your network over Wi-Fi, keep it that way:
+
+1. Plug a USB Wi-Fi adapter that supports access-point mode into the Pi (see
+   [What you need](#what-you-need)).
+2. Start (or restart) the app. With the adapter option on `auto`, it uses the
+   USB adapter and leaves the built-in Wi-Fi to Home Assistant. The log
+   shows something like:
+
+   ```
+   Wi-Fi adapter wlan0: built-in, Broadcom (dc:a6:32:…): is in use by Home Assistant (address 192.168.1.50/24)
+   Wi-Fi adapter wlan1: USB, MediaTek Inc. Wireless (00:c0:ca:…): free
+   Running the scale's network on wlan1: USB, MediaTek Inc. Wireless (chosen automatically)
+   ```
+
+3. Continue with step 2 of [Setup](#setup).
+
+With only that one USB adapter, pairing uses it too; most adapters can keep
+the scale's network up while pairing. A second USB adapter guarantees it.
+
 ## Options
 
 | Option | Default | Notes |
@@ -45,8 +100,8 @@ Until step 5, the scale keeps working on whatever network it was using.
 | Network password | generated | Leave empty to use a generated password; pairing sends it to the scale for you. |
 | Country code | `US` | Two letters. |
 | Channel | `6` | 2.4 GHz, 1–13. |
-| Wi-Fi adapter | `wlan0` | The Pi's built-in Wi-Fi. USB adapters are usually `wlan1`. |
-| Second Wi-Fi adapter for pairing | empty | With a second adapter, the network stays up while pairing. |
+| Wi-Fi adapter | `auto` | `auto`, or an adapter's name (`wlan0`, `wlan1`) or MAC address. A choice made in Home Assistant takes priority. |
+| Second Wi-Fi adapter for pairing | empty | Empty: a second free adapter if there is one. `none`: always the network's adapter. Or a name or MAC address. |
 | WPA compatibility mode | off | Also allows older WPA encryption. Turn on only if the scale can't join. |
 | Home Assistant address | `http://127.0.0.1:8123` | Change to `https://127.0.0.1:8123` if Home Assistant itself uses HTTPS. |
 
@@ -60,10 +115,18 @@ the repository's `tools` folder.
 
 ## Troubleshooting
 
-- **"wlan0 is in use as a network connection"**: Home Assistant is using
-  the adapter. Turn its Wi-Fi off (step 1), or use a USB adapter.
-- **"Wi-Fi interface … was not found"**: check the adapter name. On a Pi
-  the built-in Wi-Fi is `wlan0`.
+- **"No Wi-Fi adapter is free to run the scale's network"**: every adapter
+  is either used by Home Assistant or can't run a network; the message lists
+  each one and why. Plug in a suitable USB adapter, or connect Home Assistant
+  by Ethernet and turn off its Wi-Fi. The app keeps running and picks up a
+  new adapter within about 10 seconds.
+- **"wlan0 is in use by Home Assistant"** after you entered `wlan0` in the
+  app's options: Home Assistant connects through that adapter. Set the option
+  back to `auto`, or choose another adapter.
+- **"Wi-Fi adapter … was not found"**: check the name in the app's options,
+  or set it to `auto`. The log lists the adapters the app found.
+- **"can't run a Wi-Fi network (no access-point mode on 2.4 GHz)"**: that
+  adapter's driver doesn't support running a network. Use another adapter.
 - **"hostapd or dnsmasq exited"**: read the lines above it in the log. An
   "address in use" error means another app (often AdGuard Home or Pi-hole)
   is using port 53 on all addresses.

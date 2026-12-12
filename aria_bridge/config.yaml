@@ -1,5 +1,5 @@
 name: Aria Reborn Wi-Fi Bridge
-version: "0.1.2"
+version: "0.2.0"
 slug: aria_bridge
 description: "Option A (recommended): a private Wi-Fi network for the Fitbit Aria scale, with one-click pairing from Home Assistant"
 url: https://github.com/domesticatedviking/hass-aria-reborn
@@ -21,7 +21,7 @@ options:
   password: ""
   country: US
   channel: 6
-  interface: wlan0
+  interface: auto
   pairing_interface: ""
   wpa_compatibility: false
   home_assistant_url: http://127.0.0.1:8123

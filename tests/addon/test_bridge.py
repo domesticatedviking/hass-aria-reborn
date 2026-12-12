@@ -51,9 +51,13 @@ class FakeRunner:
         self.scans = list(ssids_seen or [])
         self.connected: str | None = None
         self.virtual_interfaces = virtual_interfaces
+        # Canned output for exact commands (iw phy, ip addr, nmcli).
+        self.replies: dict[tuple[str, ...], str] = {}
 
     def run(self, *cmd: str, check: bool = True, timeout: float = 30) -> str:
         self.commands.append(cmd)
+        if cmd in self.replies:
+            return self.replies[cmd]
         if cmd[:2] == ("iw", "dev") and cmd[3] == "interface" and not self.virtual_interfaces:
             if check:
                 raise bridge.BridgeError("command failed: Operation not supported (-95)")
@@ -117,8 +121,12 @@ def no_sleep(monkeypatch) -> None:
 
 
 def make_bridge(tmp_path: Path, runner: FakeRunner, **opts) -> bridge.Bridge:
+    """A bridge on fixed interfaces (wlan0 unless given), without discovery."""
+    opts.setdefault("interface", "wlan0")
     options = bridge.Options(**opts)
-    return bridge.Bridge(options, "s3cret-pass", runner, tmp_path)
+    b = bridge.Bridge(options, "s3cret-pass", runner, tmp_path)
+    b.use(options.interface, options.pairing_interface or None)
+    return b
 
 
 def test_options_validation() -> None:

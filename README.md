@@ -79,9 +79,10 @@ to Home Assistant. There are two ways.
 ### Option A: Aria Reborn Wi-Fi Bridge (recommended for Home Assistant OS with Wi-Fi)
 
 If Home Assistant runs on hardware with Wi-Fi (such as a Raspberry Pi) and is
-connected by Ethernet, the **Aria Reborn Wi-Fi Bridge** app (apps were called add-ons
-before Home Assistant 2026.2) uses the otherwise idle Wi-Fi
-adapter to run a private network just for the scale. It needs no router or DNS
+connected by Ethernet, the **Aria Reborn Wi-Fi Bridge** app (apps were called
+add-ons before Home Assistant 2026.2) uses the otherwise idle Wi-Fi adapter to
+run a private network just for the scale. If Home Assistant connects over
+Wi-Fi, a USB Wi-Fi adapter does the same job. It needs no router or DNS
 changes, it pairs the scale from Home Assistant, and the scale never reaches
 the internet.
 
@@ -92,13 +93,16 @@ the internet.
    Or open **Apps**, go to its store, choose **⋮ → Repositories** and add
    `https://github.com/domesticatedviking/hass-aria-reborn`. Then choose
    **⋮ → Check for updates**; the apps appear near the bottom of the store.
-2. Install **Aria Reborn Wi-Fi Bridge** and follow its **Documentation** tab: free up the
-   Wi-Fi adapter, set your country, start it.
+2. Install **Aria Reborn Wi-Fi Bridge** and follow its **Documentation**
+   tab: set your country and start it.
 3. Pair the scale: **Settings → Devices & services → Aria Reborn →
    Configure → Pair a scale**.
 
-A USB Wi-Fi adapter works too, for better range, or as a second adapter so the
-network stays up during pairing.
+The app picks a free Wi-Fi adapter automatically, preferring a USB one, and
+never takes the adapter Home Assistant connects through. A USB adapter also
+helps for better range, and a second adapter keeps the scale's network up
+during pairing. To choose the adapters yourself, use **Configure → Wi-Fi
+adapters** in the integration.
 
 ### Option B: redirect `www.fitbit.com` on your network
 

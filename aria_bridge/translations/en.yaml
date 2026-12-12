@@ -13,10 +13,10 @@ configuration:
     description: 2.4 GHz channel, 1-13. 1, 6 and 11 usually work best.
   interface:
     name: Wi-Fi adapter
-    description: Adapter that runs the scale's network. wlan0 is the Raspberry Pi's built-in Wi-Fi; USB adapters are usually wlan1.
+    description: "auto picks a free adapter, preferring USB, and never one Home Assistant uses for its own connection. Or enter an adapter's name (wlan0, wlan1) or MAC address. An adapter chosen in Home Assistant (Aria Reborn > Configure > Wi-Fi adapters) takes priority."
   pairing_interface:
     name: Second Wi-Fi adapter for pairing (optional)
-    description: With a second adapter, the scale's network stays up while pairing. Leave empty to use the same adapter.
+    description: "Leave empty to use a second free adapter if there is one. Enter none to always pair with the network's adapter, or an adapter's name or MAC address."
   wpa_compatibility:
     name: WPA compatibility mode
     description: Also allow older WPA (TKIP) encryption. Turn on only if the scale can't join the network.

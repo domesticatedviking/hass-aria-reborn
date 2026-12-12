@@ -20,6 +20,7 @@
         "menu_options": {
           "units": "Display units",
           "pair": "Pair a scale",
+          "adapters": "Wi-Fi adapters",
           "erase": "Erase weigh-ins"
         }
       },
@@ -30,6 +31,18 @@
         },
         "data_description": {
           "scale_unit": "The scale picks this up on its next upload."
+        }
+      },
+      "adapters": {
+        "title": "Wi-Fi adapters",
+        "description": "Choose the Wi-Fi adapters the Aria Reborn Wi-Fi Bridge app uses. Only adapters it can use are listed.\n\nNow running the scale's network: **{network}**\nPairing with: **{pairing}**\n{status}\n\nAdapters that can't be used:\n{unavailable}\n\nChanging the network adapter restarts the scale's network; the scale reconnects by itself.",
+        "data": {
+          "interface": "Adapter for the scale's network",
+          "pairing_interface": "Adapter for pairing"
+        },
+        "data_description": {
+          "interface": "Automatic prefers a free USB adapter and sticks with it across restarts.",
+          "pairing_interface": "A second adapter keeps the scale's network up while pairing. With the same adapter, pairing still works on most adapters."
         }
       },
       "erase": {
@@ -79,7 +92,11 @@
       "paired_other_network": "{scale} accepted the settings for {network}. It will reach Home Assistant only if that network redirects the scale's Fitbit traffic to Home Assistant (see the README).",
       "pair_failed": "Pairing didn't finish: {message}\n\nThe scale is safe to retry: take out a battery, put it back, and pair again.",
       "erased": "Erased the recorded weigh-ins of {erased}. Refresh open dashboards to see the change.",
-      "not_loaded": "The integration isn't running. Reload it and try again."
+      "not_loaded": "The integration isn't running. Reload it and try again.",
+      "adapters_saved": "The scale's network now runs on {network}, and pairing uses {pairing}.",
+      "adapters_failed": "The choice was saved, but the scale's network didn't start on {network}: {message} Choose another adapter, or check the Aria Reborn Wi-Fi Bridge app's log.",
+      "bridge_outdated": "Update the Aria Reborn Wi-Fi Bridge app to version 0.2.0 or later to choose its Wi-Fi adapters here.",
+      "adapters_rejected": "The adapters weren't changed: {message}"
     }
   },
   "selector": {

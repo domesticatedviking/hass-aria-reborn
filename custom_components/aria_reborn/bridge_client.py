@@ -15,7 +15,12 @@ PAIRING_FINISHED_STATES = ("done", "error", "cancelled")
 
 
 class BridgeUnavailable(Exception):
-    """The Aria Reborn Wi-Fi Bridge add-on is not installed or not running."""
+    """The Aria Reborn Wi-Fi Bridge add-on is not installed, not running, or said no."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        """Keep the HTTP status, if the bridge answered at all."""
+        super().__init__(message)
+        self.status = status
 
 
 class BridgeClient:
@@ -26,14 +31,18 @@ class BridgeClient:
         self._session = async_get_clientsession(hass)
         self._url = url.rstrip("/")
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    async def _request(
+        self, method: str, path: str, timeout: float = 10, **kwargs: Any
+    ) -> dict[str, Any]:
         try:
             async with self._session.request(
-                method, self._url + path, timeout=aiohttp.ClientTimeout(total=10), **kwargs
+                method, self._url + path, timeout=aiohttp.ClientTimeout(total=timeout), **kwargs
             ) as resp:
                 data = await resp.json(content_type=None)
                 if resp.status >= 400:
-                    raise BridgeUnavailable(data.get("error", f"HTTP {resp.status}"))
+                    raise BridgeUnavailable(
+                        data.get("error", f"HTTP {resp.status}"), status=resp.status
+                    )
                 return data
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise BridgeUnavailable(str(err) or err.__class__.__name__) from err
@@ -55,3 +64,16 @@ class BridgeClient:
     async def cancel(self) -> dict[str, Any]:
         """Stop a pairing attempt."""
         return await self._request("POST", "/pair/cancel")
+
+    async def adapters(self) -> dict[str, Any]:
+        """Return the Wi-Fi adapters the bridge found, and which are in use."""
+        return await self._request("GET", "/adapters")
+
+    async def set_adapters(self, interface: str, pairing_interface: str) -> dict[str, Any]:
+        """Choose the adapters; the bridge restarts its network on them."""
+        return await self._request(
+            "POST",
+            "/adapters",
+            timeout=45,
+            json={"interface": interface, "pairing_interface": pairing_interface},
+        )
