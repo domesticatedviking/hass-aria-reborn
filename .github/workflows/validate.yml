@@ -42,3 +42,22 @@ jobs:
       - uses: frenck/action-addon-linter@v2
         with:
           path: ./aria_bridge
+
+  addon-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        addon: [aria_bridge, aria_reborn_proxy]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.addon }}
+        run: >
+          docker build
+          --build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.21
+          -t ${{ matrix.addon }}:test ${{ matrix.addon }}
+      - name: Check the tools are installed
+        if: matrix.addon == 'aria_bridge'
+        run: >
+          docker run --rm --entrypoint sh aria_bridge:test -c
+          "hostapd -v; dnsmasq --version | head -1; iw --version; nmcli --version;
+          rfkill --version; ip -V; python3 -m py_compile /app/bridge.py && echo bridge.py OK"
