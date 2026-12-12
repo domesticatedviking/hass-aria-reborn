@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DATA_VIEWS_REGISTERED
 from .http import AriaRegisterView, AriaUploadView, AriaValidateView
-from .hub import AriaHub
+from .hub import AriaHub, profile_store
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 
@@ -17,7 +17,9 @@ type AriaConfigEntry = ConfigEntry[AriaHub]
 
 async def async_setup_entry(hass: HomeAssistant, entry: AriaConfigEntry) -> bool:
     """Set up Aria Reborn from a config entry."""
-    entry.runtime_data = AriaHub(hass, entry)
+    hub = AriaHub(hass, entry)
+    await hub.async_load()
+    entry.runtime_data = hub
 
     # Views can't be unregistered, so register them once per HA run; they look
     # up the loaded entry on each request.
@@ -28,9 +30,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: AriaConfigEntry) -> bool
         hass.data[DATA_VIEWS_REGISTERED] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Adding, editing or removing a user profile reloads the entry.
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: AriaConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.async_unload()
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: AriaConfigEntry) -> None:
+    """Delete stored data when the integration is removed."""
+    await profile_store(hass, entry.entry_id).async_remove()
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: AriaConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)

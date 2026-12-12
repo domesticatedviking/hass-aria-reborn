@@ -6,7 +6,7 @@
     "step": {
       "user": {
         "title": "Fitbit Aria Reborn",
-        "description": "Scales appear automatically once their traffic to www.fitbit.com is redirected to Home Assistant. See the README for network setup.",
+        "description": "Scales appear automatically once their traffic to www.fitbit.com is redirected to Home Assistant. After setup, add a user profile for each person who uses the scale. See the README for network setup.",
         "data": {
           "scale_unit": "Units shown on the scale"
         }
@@ -32,14 +32,87 @@
         "lb": "Pounds",
         "st": "Stone"
       }
+    },
+    "gender": {
+      "options": {
+        "female": "Female",
+        "male": "Male"
+      }
     }
   },
   "entity": {
     "sensor": {
-      "weight": { "name": "Weight" },
-      "body_fat": { "name": "Body fat" },
-      "impedance": { "name": "Impedance" },
-      "last_measurement": { "name": "Last measurement" }
+      "latest_weight": {
+        "name": "Latest weight"
+      },
+      "weight": {
+        "name": "Weight"
+      },
+      "body_fat": {
+        "name": "Body fat"
+      },
+      "bmi": {
+        "name": "BMI"
+      },
+      "impedance": {
+        "name": "Impedance"
+      },
+      "last_measurement": {
+        "name": "Last measurement"
+      }
+    }
+  },
+  "config_subentries": {
+    "profile": {
+      "initiate_flow": {
+        "user": "Add user profile"
+      },
+      "entry_type": "User profile",
+      "step": {
+        "user": {
+          "title": "Add a person who uses the scale",
+          "data": {
+            "name": "Name",
+            "scale_name": "Name on the scale",
+            "birth_date": "Date of birth",
+            "gender": "Sex",
+            "height": "Height",
+            "weight": "Current weight"
+          },
+          "data_description": {
+            "name": "Their sensors are grouped under a device with this name.",
+            "scale_name": "Shown on the scale's display when it recognizes them. Defaults to the name. Letters, numbers and spaces only; short names display best.",
+            "birth_date": "The scale uses age, sex and height to estimate body fat.",
+            "weight": "Roughly what they weigh now. The scale recognizes a person by their weight (within 4 kg / 9 lb of their last weigh-in), so people of similar weight may be mixed up."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit user profile",
+          "data": {
+            "name": "Name",
+            "scale_name": "Name on the scale",
+            "birth_date": "Date of birth",
+            "gender": "Sex",
+            "height": "Height",
+            "weight": "Current weight"
+          },
+          "data_description": {
+            "name": "Their sensors are grouped under a device with this name.",
+            "scale_name": "Shown on the scale's display when it recognizes them. Defaults to the name. Letters, numbers and spaces only; short names display best.",
+            "birth_date": "The scale uses age, sex and height to estimate body fat.",
+            "weight": "Roughly what they weigh now. The scale recognizes a person by their weight (within 4 kg / 9 lb of their last weigh-in), so people of similar weight may be mixed up."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Enter a name.",
+        "name_exists": "A profile with this name already exists.",
+        "invalid_scale_name": "Use at most 20 letters, numbers or spaces.",
+        "invalid_birth_date": "The date of birth must be in the past."
+      },
+      "abort": {
+        "reconfigure_successful": "The profile was updated. The scale picks up the change on its next upload."
+      }
     }
   }
 }

@@ -25,3 +25,31 @@ DATA_VIEWS_REGISTERED: Final = f"{DOMAIN}_views_registered"
 def signal_scale_update(mac: str) -> str:
     """Return the dispatcher signal for updates from one scale."""
     return f"{DOMAIN}_update_{mac}"
+
+
+SUBENTRY_PROFILE: Final = "profile"
+
+CONF_USER_ID: Final = "user_id"
+CONF_SCALE_NAME: Final = "scale_name"
+CONF_BIRTH_DATE: Final = "birth_date"
+CONF_GENDER: Final = "gender"
+CONF_HEIGHT_MM: Final = "height_mm"
+CONF_WEIGHT_G: Final = "weight_g"
+
+GENDERS: Final = ("female", "male")
+
+# The scale credits a weigh-in to a profile when it falls within this many
+# grams of the profile's last known weight.
+WEIGHT_TOLERANCE_G: Final = 4000
+
+STORAGE_VERSION: Final = 1
+
+
+def signal_profile_update(subentry_id: str) -> str:
+    """Return the dispatcher signal for new weigh-ins of one user profile."""
+    return f"{DOMAIN}_profile_{subentry_id}"
+
+
+def profile_device_id(subentry_id: str) -> str:
+    """Return the device identifier of a user profile."""
+    return f"profile_{subentry_id}"

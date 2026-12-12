@@ -11,13 +11,34 @@ uploads to you instead.
 ## Features
 
 - Scales are found automatically on their first upload
-- Sensors for weight, body fat, last measurement time and battery, plus
+- **Multiple people:** add a user profile for each person. The scale works out
+  who stepped on it, and each person's weight, body fat, BMI and last weigh-in
+  are grouped under a device with their name.
+- Scale sensors for the latest weigh-in (whoever it was) and battery, plus
   impedance as a disabled diagnostic sensor
 - An `aria_reborn_measurement` event for every weigh-in, including ones the
   scale stored while it was offline
 - Lets you choose the units the scale displays (kg, lb or stone)
 - A helper script to change the scale's Wi-Fi network and password
   ([see below](#changing-the-scales-wi-fi-network))
+
+## How it works without Fitbit's servers
+
+The scale doesn't need Fitbit's servers to be smart. It needs something at
+`www.fitbit.com` that speaks its protocol:
+
+1. After each weigh-in, the scale sends a small binary upload to
+   `http://www.fitbit.com/scale/upload`. It uses plain HTTP with no
+   certificate check, so it trusts whatever answers at that name.
+2. A DNS override on your network sends that name to a machine you control,
+   which forwards the request to Home Assistant.
+3. Aria Reborn decodes the upload (weight, impedance, body fat, battery,
+   timestamps) and replies the way Fitbit did: the current time, the display
+   units and the list of user profiles. The scale uses those profiles to tell
+   people apart and to calculate body fat itself.
+4. Changing Wi-Fi settings never involved Fitbit's servers either. The
+   scale's setup-mode access point takes them directly (see
+   [below](#changing-the-scales-wi-fi-network)).
 
 ## Installation
 
@@ -38,10 +59,21 @@ folder, restart, then add the integration as above.
 The scale always connects to `http://www.fitbit.com/scale/...` on **port 80**.
 You need two things:
 
-1. **A DNS override** so `www.fitbit.com` resolves to a machine on your
-   network. Pi-hole, AdGuard Home, dnsmasq, OpenWrt and most router firmware
-   can do this. Ideally apply it only to the scale's IP address so other
-   devices can still reach the real fitbit.com.
+1. **A redirect for `www.fitbit.com`.** You don't need a new DNS server, just
+   one override wherever the scale gets its DNS. Pick the first option that
+   works for you:
+   - **Your router's local DNS or static host entries** (OpenWrt,
+     pfSense/OPNsense, UniFi, MikroTik, ASUS Merlin and many others). If
+     possible, limit it to the scale's IP address so your other devices still
+     reach the real fitbit.com.
+   - **The AdGuard Home or Pi-hole add-on in Home Assistant**, if your router
+     can't do it. Add a DNS rewrite there, then point your router's DHCP DNS
+     setting at it, or only the scale's if your router allows per-device DNS.
+   - **No DNS at all:** if your router supports destination NAT, redirect
+     the scale's outgoing port-80 traffic to your proxy.
+
+   The scale's firmware hard-codes `www.fitbit.com` and has no setting to
+   change it, so some form of redirect is required.
 2. **Something listening on port 80** that forwards `/scale/` to Home
    Assistant, which normally listens on port 8123.
 
@@ -71,6 +103,36 @@ curl http://www.fitbit.com/scale/validate
 
 It should print `T`. Then step on the scale; a new **Aria XXXXXX** device
 should appear in Home Assistant.
+
+## User profiles
+
+Without profiles, every weigh-in is a "guest" weigh-in: you get weight but not
+body fat, under the scale's device.
+
+To set up profiles, go to **Settings → Devices & services → Fitbit Aria
+Reborn** and choose **Add user profile** for each person. You'll enter:
+
+- **Name**: their sensors are grouped under a device with this name, for
+  example `sensor.erik_weight`, `sensor.erik_body_fat`, `sensor.erik_bmi`.
+- **Name on the scale** (optional): what the scale's display shows.
+- **Date of birth, sex and height**: the scale uses these to estimate body fat.
+- **Current weight**: roughly what they weigh now.
+
+Profiles are sent to the scale on its next upload. If you don't want to wait,
+step on the scale once; the first weigh-in after adding a profile may still
+count as a guest.
+
+**How the scale tells people apart:** it uses weight. A weigh-in within
+4 kg (about 9 lb) of a person's last weigh-in is credited to them, and
+Aria Reborn moves that window as their weight changes. Two people whose
+weights are within a few kilograms of each other may be mixed up, and a
+weigh-in that fits nobody is recorded as a guest. If the scale stops
+recognizing someone (after a big weight change, for example), edit their
+profile (⋮ → **Reconfigure**) and enter their current weight.
+
+Each weigh-in also fires an `aria_reborn_measurement` event with the person's
+name (`user`, or `null` for guests), so you can build automations or log guest
+weigh-ins yourself.
 
 ## Changing the scale's Wi-Fi network
 
@@ -112,13 +174,12 @@ curl 'http://192.168.240.1/scale/setup?ssid=YourNetwork&custom_password=YourPass
 
 ## Limitations and roadmap
 
-- **User profiles are not yet supported.** The scale treats everyone as a
-  guest, so it reports weight but not body fat. The protocol code can already
-  send user profiles; adding a way to set them up in Home Assistant is the next
-  step.
-- Multiple people using one scale isn't supported yet (it depends on user
-  profiles).
+- Guest weigh-ins can't be assigned to a person after the fact yet.
+- The 4 kg matching window is fixed; it could become a setting.
 - Firmware updates are always reported as "none available".
+- Not yet tested against every Aria firmware version. If yours behaves
+  differently, please open an issue with debug logs
+  (`logger: logs: custom_components.aria_reborn: debug`).
 
 ## Development
 
