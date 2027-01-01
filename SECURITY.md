@@ -59,8 +59,10 @@ nftables tables are independent, so Home Assistant's and Docker's rules are
 neither changed nor bypassed, and stopping the app deletes only that table.
 Where nftables isn't available, the app uses iptables chains of its own
 (`ARIA_BRIDGE_IN`, `ARIA_BRIDGE_FWD`), each with one jump from `INPUT` and
-`FORWARD`, and removes them on stop. If neither works, the scale keeps working
-and Home Assistant shows a repair notice.
+`FORWARD`, and removes them on stop. If neither works, the app fails closed:
+it keeps the scale's network off, logs why, retries every minute, and Home
+Assistant shows a repair notice. The scale can't send weigh-ins until it's
+fixed.
 
 `tools/firewall-netns-test.sh` checks all of this in network namespaces
 (needs root).

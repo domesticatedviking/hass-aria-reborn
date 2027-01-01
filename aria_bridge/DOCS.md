@@ -164,6 +164,7 @@ the repository's `tools` folder.
 - **"No relay key from the Aria Reborn integration yet"**: update the
   integration to 0.4.0 or later and restart Home Assistant. Until then the app
   uses the old public routes, so weigh-ins keep working.
-- **"Could not set up the firewall"**: the scale still works, but devices on
-  its network aren't restricted. Restart the app; if it persists, open an
-  issue with the log.
+- **"Could not set up the firewall"**: the app keeps the scale's network off
+  rather than run it unprotected, so weigh-ins stop, and Home Assistant shows
+  a repair notice. It retries every minute. Restart the app; if it persists,
+  open an issue with the log.

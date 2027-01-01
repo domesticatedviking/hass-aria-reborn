@@ -79,6 +79,10 @@ class BridgeError(Exception):
     """A problem worth showing to the user."""
 
 
+class FirewallError(BridgeError):
+    """The firewall couldn't be set up, so the scale's network stays off."""
+
+
 # --------------------------------------------------------------------------
 # Options
 
@@ -696,9 +700,13 @@ class AccessPoint:
             self.error = "No Wi-Fi adapter is available for the scale's network"
             raise BridgeError(self.error)
         iface = self.radio.interface
-        # The firewall goes up before any device can join.
+        # The firewall goes up before any device can join. Without it the
+        # network stays off: fail closed.
         if self.firewall is not None:
             self.firewall.apply(iface)
+            if self.firewall.error:
+                self.error = f"{self.firewall.error}. The scale's Wi-Fi network stays off"
+                raise FirewallError(self.error)
         self.radio.prepare()
         self.radio.add_address(f"{AP_ADDRESS}/{AP_NETWORK.prefixlen}")
         acl = self._acl()
@@ -1075,6 +1083,8 @@ LEARN_WINDOW = 60 * 60
 # Changes to the Wi-Fi's MAC filter wait until the scale has been quiet this long,
 # so a weigh-in isn't cut off by the network restarting.
 ACL_QUIET_TIME = 90
+# How often to retry a firewall that couldn't be set up (the network stays off).
+FIREWALL_RETRY = 60
 
 PROC_ARP = Path("/proc/net/arp")
 
@@ -1270,6 +1280,7 @@ class Firewall:
         self.backend: str | None = None
         self.interface: str | None = None
         self.error: str | None = None
+        self.failed_at = float("-inf")
 
     def ruleset(self, interface: str) -> str:
         """The nftables table. Re-applying it replaces the old one atomically."""
@@ -1334,15 +1345,20 @@ table inet {self.TABLE} {{
                 self.backend, self.error = "iptables", None
             except (BridgeError, OSError) as ipt_err:
                 self.backend = None
-                self.error = (
+                error = (
                     "Could not set up the firewall for the scale's network "
                     f"(nftables: {nft_err}; iptables: {ipt_err})"
                 )
-                _LOGGER.error(
-                    "%s. Devices on the scale's network can reach this machine's other "
-                    "services until this is fixed.",
-                    self.error,
-                )
+                self.failed_at = time.monotonic()
+                # Retries fail the same way: log it once, not every minute.
+                if error != self.error:
+                    _LOGGER.error(
+                        "%s. The scale's Wi-Fi network stays off until this is fixed; "
+                        "retrying every %d seconds.",
+                        error,
+                        FIREWALL_RETRY,
+                    )
+                self.error = error
                 return
         _LOGGER.info(
             "Firewall (%s): devices on %s may only use DHCP, DNS and the scale relay",
@@ -1626,6 +1642,8 @@ class Bridge:
             if self.ap_radio is not None and not self.access_point.running:
                 try:
                     self.access_point.start()
+                except FirewallError:
+                    pass  # already logged by the firewall
                 except BridgeError as err:
                     _LOGGER.error("%s", err)
             return selection
@@ -1644,9 +1662,16 @@ class Bridge:
         if self.ap_radio is None or gone:
             self.refresh()
         elif not self.access_point.running:
-            _LOGGER.warning("Wi-Fi network stopped unexpectedly; restarting it")
+            if self.firewall.error:
+                # Fail closed: the network stays off; retry now and then.
+                if time.monotonic() - self.firewall.failed_at < FIREWALL_RETRY:
+                    return
+            else:
+                _LOGGER.warning("Wi-Fi network stopped unexpectedly; restarting it")
             try:
                 self.access_point.start()
+            except FirewallError:
+                pass  # already logged by the firewall
             except BridgeError as err:
                 _LOGGER.error("%s", err)
         else:
@@ -1668,6 +1693,8 @@ class Bridge:
             _LOGGER.info("Updating the Wi-Fi's list of allowed scales")
             try:
                 self.access_point.start()
+            except FirewallError:
+                pass  # already logged by the firewall
             except BridgeError as err:
                 _LOGGER.error("%s", err)
             return True

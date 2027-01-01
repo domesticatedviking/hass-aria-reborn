@@ -254,8 +254,8 @@
       "description": "For security, Aria Reborn now accepts the scale's weigh-ins only through a relay key, and this version of the Redirect Proxy app can't use it. Weigh-ins are refused until you update it: **Settings > Apps > Aria Reborn Redirect Proxy > Update**. This notice goes away after the next weigh-in."
     },
     "bridge_firewall": {
-      "title": "The Aria scale's Wi-Fi network has no firewall",
-      "description": "The Aria Reborn Wi-Fi Bridge app couldn't set up its firewall, so a device that joins the scale's network could reach other services on this machine. The scale still works. Details: {error}\n\nRestart the app; if this stays, open an issue with the app's log."
+      "title": "The Aria scale's Wi-Fi network is off: its firewall failed",
+      "description": "The Aria Reborn Wi-Fi Bridge app couldn't set up the firewall that keeps devices on the scale's network away from the rest of this machine, so it keeps that network off, and the scale can't send weigh-ins. It retries every minute. Details: {error}\n\nRestart the app; if this stays, open an issue with the app's log."
     }
   }
 }

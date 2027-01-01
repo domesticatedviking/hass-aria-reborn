@@ -303,7 +303,7 @@ class KeyPusher:
                 DOMAIN,
                 ISSUE_FIREWALL,
                 is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
+                severity=ir.IssueSeverity.ERROR,
                 translation_key=ISSUE_FIREWALL,
                 translation_placeholders={"error": str(firewall["error"])},
             )

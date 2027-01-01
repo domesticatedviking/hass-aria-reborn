@@ -335,6 +335,17 @@ async def test_old_bridge_and_firewall_problems_are_reported(
     pusher = relay.KeyPusher(hass, hass.data[relay.DATA_RELAY])
     await pusher.async_push()
     assert _issues(hass) == {relay.ISSUE_FIREWALL}
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, relay.ISSUE_FIREWALL)
+    assert issue.severity == ir.IssueSeverity.ERROR
+    assert issue.translation_placeholders == {"error": "nft: not supported"}
+
+    # Fixed: the repair goes away on the next push.
+    no_bridge_for_relay_key.return_value = {
+        "ok": True,
+        "firewall": {"active": True, "backend": "nftables", "error": None},
+    }
+    await pusher.async_push()
+    assert _issues(hass) == set()
 
 
 async def test_no_bridge_installed_is_quiet(hass: HomeAssistant) -> None:
@@ -490,3 +501,4 @@ async def test_firewall_wording(hass: HomeAssistant) -> None:
     assert summary({"active": True, "backend": "iptables"}) == "On (iptables)."
     assert "isn't running" in summary({"active": False, "error": None})
     assert "nft: nope" in summary({"active": False, "error": "nft: nope"})
+    assert "network is off" in summary({"active": False, "error": "nft: nope"})

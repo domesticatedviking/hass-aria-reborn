@@ -2,6 +2,13 @@
 
 From 0.4.0, the integration and both apps share one version number.
 
+## Unreleased
+
+- Fails closed: if the firewall can't be set up with nftables or iptables, the
+  scale's Wi-Fi network stays off (it used to start without restrictions).
+  The reason is logged once, the firewall is retried every minute, and the
+  integration shows an error repair.
+
 ## 0.4.0
 
 Security hardening. Updating keeps the scale paired and needs no settings

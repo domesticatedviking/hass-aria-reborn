@@ -453,14 +453,55 @@ def test_firewall_falls_back_to_iptables(tmp_path: Path) -> None:
     )
 
 
-def test_firewall_failure_is_reported_but_the_scale_keeps_working(tmp_path: Path) -> None:
+def test_firewall_failure_keeps_the_network_off(tmp_path: Path, caplog) -> None:
+    """Fail closed: without a firewall the scale's Wi-Fi never starts."""
     runner = FailingRunner(("nft", "iptables", "ip6tables"))
     b = make_bridge(tmp_path, runner)
-    b.access_point.start()
-    assert b.access_point.running
+    with pytest.raises(bridge.FirewallError, match="stays off"):
+        b.access_point.start()
+    assert not b.access_point.running
+    # The radio was never touched: no hostapd, no dnsmasq, no address.
+    started = [c[0] for c in runner.started]
+    assert "hostapd" not in started and "dnsmasq" not in started
+    assert not (tmp_path / "hostapd.conf").exists()
     info = b.security()["firewall"]
     assert not info["active"]
     assert "nftables" in info["error"] and "iptables" in info["error"]
+    assert "stays off" in b.status()["network"]["error"]
+    assert "stays off until this is fixed" in caplog.text
+
+
+def test_firewall_failure_is_retried_quietly_and_recovers(
+    tmp_path: Path, caplog, monkeypatch
+) -> None:
+    runner = FailingRunner(("nft", "iptables", "ip6tables"))
+    b = make_bridge(tmp_path, runner)
+    monkeypatch.setattr(b, "sys_net", tmp_path / "sys_net")
+    (tmp_path / "sys_net" / b.ap_radio.interface).mkdir(parents=True)
+    now = [1000.0]
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: now[0])
+    with pytest.raises(bridge.FirewallError):
+        b.access_point.start()
+    attempts = lambda: sum(1 for c in runner.commands if c[:2] == ("nft", "-f"))  # noqa: E731
+    assert attempts() == 1
+
+    # Checked every few seconds, but retried only once a minute, logged once.
+    caplog.clear()
+    now[0] += 5
+    b.check()
+    assert attempts() == 1 and not b.access_point.running
+    now[0] += bridge.FIREWALL_RETRY
+    b.check()
+    assert attempts() == 2 and not b.access_point.running
+    assert "Could not set up the firewall" not in caplog.text
+    assert "stopped unexpectedly" not in caplog.text
+
+    # Once the firewall works again, the network comes back.
+    runner.failing = ()
+    now[0] += bridge.FIREWALL_RETRY
+    b.check()
+    assert b.access_point.running
+    assert b.security()["firewall"] == {"active": True, "backend": "nftables", "error": None}
 
 
 def test_firewall_follows_the_adapter(tmp_path: Path) -> None:

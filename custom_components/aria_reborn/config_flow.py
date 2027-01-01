@@ -238,7 +238,7 @@ def _scales_summary(info: dict[str, Any]) -> dict[str, str]:
     if firewall.get("active"):
         firewall_text = f"On ({firewall.get('backend')})."
     elif firewall.get("error"):
-        firewall_text = f"**Not working**: {firewall['error']}"
+        firewall_text = f"**Not working**, so the scale's network is off: {firewall['error']}"
     else:
         firewall_text = "Off while the scale's network isn't running."
     return {

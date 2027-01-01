@@ -4,6 +4,12 @@ The Aria Reborn integration and both apps (Wi-Fi Bridge and Redirect Proxy)
 share one version number from 0.4.0. Each release bumps all of them together.
 The apps' own changelogs have the app-specific details.
 
+## Unreleased
+
+- Wi-Fi Bridge: if neither nftables nor iptables can set up the firewall, the
+  scale's network now stays off instead of running unprotected. The app logs
+  why and retries every minute, and Home Assistant shows an error repair.
+
 ## 0.4.0
 
 Security hardening. See [SECURITY.md](SECURITY.md).
