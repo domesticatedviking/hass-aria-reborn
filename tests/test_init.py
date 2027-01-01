@@ -25,7 +25,7 @@ from custom_components.aria_reborn.const import (
     SUBENTRY_PROFILE,
 )
 
-from .conftest import make_upload
+from .conftest import make_upload, relay_path
 
 SCALE_MAC = "20:f8:5e:0a:1b:2c"
 
@@ -166,7 +166,7 @@ async def test_guest_upload(hass: HomeAssistant, hass_client_no_auth) -> None:
         ],
         scale_timestamp=now,
     )
-    response = await client.post("/scale/upload", data=upload)
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=upload)
     assert response.status == 200
     body = await response.read()
     assert response.headers["Content-Length"] == str(len(body))
@@ -184,7 +184,9 @@ async def test_guest_upload(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert events[0].data["user"] is None
 
     # A settings-only upload keeps the last weight.
-    response = await client.post("/scale/upload", data=make_upload([], battery=50))
+    response = await client.post(
+        await relay_path(hass) + "/scale/upload", data=make_upload([], battery=50)
+    )
     assert response.status == 200
     await hass.async_block_till_done()
     assert hass.states.get("sensor.aria_0a1b2c_latest_weight").state == "81.25"
@@ -213,7 +215,7 @@ async def test_profiles(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert names == {"Erik", "Sam"}
 
     # The scale is told about both people and their weight windows.
-    response = await client.post("/scale/upload", data=make_upload([]))
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=make_upload([]))
     assert _users_in_response(await response.read()) == [
         (1, "ERK", 78_000, 86_000),
         (2, "SAM", 56_000, 64_000),
@@ -228,7 +230,7 @@ async def test_profiles(hass: HomeAssistant, hass_client_no_auth) -> None:
         ],
         scale_timestamp=now,
     )
-    response = await client.post("/scale/upload", data=upload)
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=upload)
     assert response.status == 200
     body = await response.read()
     await hass.async_block_till_done()
@@ -251,7 +253,7 @@ async def test_profiles(hass: HomeAssistant, hass_client_no_auth) -> None:
     # ...and survive a restart of the integration.
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    response = await client.post("/scale/upload", data=make_upload([]))
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=make_upload([]))
     assert _users_in_response(await response.read())[0] == (1, "ERK", 79_100, 87_100)
     assert hass.states.get("sensor.erik_weight").state == "83.1"
 
@@ -261,7 +263,7 @@ async def test_profiles(hass: HomeAssistant, hass_client_no_auth) -> None:
         entry, erik, data={**erik.data, CONF_WEIGHT_G: 90_000}
     )
     await hass.async_block_till_done()
-    response = await client.post("/scale/upload", data=make_upload([]))
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=make_upload([]))
     assert _users_in_response(await response.read())[0] == (1, "ERK", 86_000, 94_000)
 
 
@@ -270,7 +272,7 @@ async def test_register_and_validate(hass: HomeAssistant, hass_client_no_auth) -
     client = await hass_client_no_auth()
 
     response = await client.get(
-        "/scale/register",
+        await relay_path(hass) + "/scale/register",
         params={"serialNumber": "20F85E0A1B2C", "token": "ABCDEF-123456789", "ssid": "home"},
     )
     assert response.status == 200
@@ -278,14 +280,14 @@ async def test_register_and_validate(hass: HomeAssistant, hass_client_no_auth) -
     assert dr.async_get(hass).async_get_device(identifiers={(DOMAIN, SCALE_MAC)})
     assert hass.states.get("sensor.aria_0a1b2c_battery") is not None
 
-    response = await client.get("/scale/validate")
+    response = await client.get(await relay_path(hass) + "/scale/validate")
     assert await response.text() == "T"
 
 
 async def test_bad_upload(hass: HomeAssistant, hass_client_no_auth) -> None:
     await _setup(hass)
     client = await hass_client_no_auth()
-    response = await client.post("/scale/upload", data=b"garbage")
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=b"garbage")
     assert response.status == 400
 
 
@@ -293,5 +295,5 @@ async def test_upload_while_unloaded(hass: HomeAssistant, hass_client_no_auth) -
     entry = await _setup(hass)
     client = await hass_client_no_auth()
     assert await hass.config_entries.async_unload(entry.entry_id)
-    response = await client.post("/scale/upload", data=make_upload([]))
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=make_upload([]))
     assert response.status == 503

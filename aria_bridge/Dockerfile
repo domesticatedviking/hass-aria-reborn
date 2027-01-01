@@ -7,6 +7,8 @@ RUN apk add --no-cache \
         iproute2 \
         iw \
         networkmanager-cli \
+        nftables \
+        iptables \
         python3 \
         util-linux-misc
 

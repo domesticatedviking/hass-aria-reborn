@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.config_entries import (
@@ -43,6 +43,7 @@ from .const import (
     CONF_BIRTH_DATE,
     CONF_GENDER,
     CONF_HEIGHT_MM,
+    CONF_RELAY_SOURCES,
     CONF_SCALE_NAME,
     CONF_SCALE_UNIT,
     CONF_USER_ID,
@@ -54,6 +55,7 @@ from .const import (
     SUBENTRY_PROFILE,
 )
 from .protocol import USER_NAME_LENGTH
+from .relay import async_get_guard, parse_networks
 
 # Pairing: how long to look for a scale in setup mode, and to wait for it to
 # check in afterwards.
@@ -193,6 +195,60 @@ def _adapter_summary(info: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def nginx_relay_snippet(path: str) -> str:
+    """An nginx location that relays the scale's requests to the relay path."""
+    return (
+        "location ~ ^/scale/(upload|register|validate)$ {\n"
+        f"    rewrite ^ {path}$uri break;\n"
+        "    proxy_pass http://HOME-ASSISTANT:8123;\n"
+        "}"
+    )
+
+
+# Choosing the scales allowed on the bridge's network.
+CONF_KEEP_SCALES = "keep"
+CONF_LEARN = "learn"
+
+
+def _when(timestamp: Any) -> str:
+    if not timestamp:
+        return "never"
+    return datetime.fromtimestamp(float(timestamp)).strftime("%Y-%m-%d %H:%M")
+
+
+def _scale_label(scale: dict[str, Any]) -> str:
+    added, seen = _when(scale.get("added")), _when(scale.get("last_seen"))
+    return f"{scale['mac']} (added {added}, last weigh-in {seen})"
+
+
+def _scales_summary(info: dict[str, Any]) -> dict[str, str]:
+    """Placeholders describing the allowed scales and the firewall."""
+    scales = info["scales"]
+    allowed = ", ".join(s["mac"] for s in scales["allowed"]) or "none yet"
+    if not scales["allowed"]:
+        learning = "The next device to send a weigh-in will be allowed, and then no other."
+    elif scales["learning"]:
+        learning = (
+            f"Until {_when(scales.get('learn_until'))}, the next new scale to send a weigh-in "
+            "will be added."
+        )
+    else:
+        learning = "Other devices are turned away."
+    firewall = info["firewall"]
+    if firewall.get("active"):
+        firewall_text = f"On ({firewall.get('backend')})."
+    elif firewall.get("error"):
+        firewall_text = f"**Not working**: {firewall['error']}"
+    else:
+        firewall_text = "Off while the scale's network isn't running."
+    return {
+        "allowed": allowed,
+        "learning": learning,
+        "firewall": firewall_text,
+        "relay": "Yes" if scales.get("relay") else "Not yet; it arrives within two minutes",
+    }
+
+
 class AriaRebornConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up the integration; scales are discovered when they first upload."""
 
@@ -232,7 +288,7 @@ class AriaRebornOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose what to do."""
         return self.async_show_menu(
-            step_id="init", menu_options=["units", "pair", "adapters", "erase"]
+            step_id="init", menu_options=["units", "pair", "adapters", "scales", "relay", "erase"]
         )
 
     async def async_step_units(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -293,6 +349,84 @@ class AriaRebornOptionsFlow(OptionsFlow):
             step_id="adapters",
             data_schema=schema,
             description_placeholders=_adapter_summary(info),
+        )
+
+    async def async_step_scales(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose which scales may use the bridge's network."""
+        client = BridgeClient(self.hass)
+        if user_input is not None:
+            try:
+                info = await client.set_scales(
+                    list(user_input.get(CONF_KEEP_SCALES, [])), bool(user_input.get(CONF_LEARN))
+                )
+            except BridgeUnavailable as err:
+                return self.async_abort(
+                    reason="adapters_rejected", description_placeholders={"message": str(err)}
+                )
+            return self.async_abort(
+                reason="scales_saved", description_placeholders=_scales_summary(info)
+            )
+        try:
+            info = await client.scales()
+        except BridgeUnavailable as err:
+            if err.status == 404:
+                return self.async_abort(reason="bridge_outdated")
+            return self.async_abort(reason="bridge_not_found")
+        allowed = info["scales"]["allowed"]
+        options = [
+            SelectOptionDict(value=scale["mac"], label=_scale_label(scale)) for scale in allowed
+        ]
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_KEEP_SCALES, default=[scale["mac"] for scale in allowed]
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=options, multiple=True, mode=SelectSelectorMode.LIST
+                    )
+                ),
+                vol.Optional(CONF_LEARN, default=False): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="scales", data_schema=schema, description_placeholders=_scales_summary(info)
+        )
+
+    async def async_step_relay(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Show the relay path, for a reverse proxy other than the apps."""
+        errors: dict[str, str] = {}
+        current = self.config_entry.options.get(CONF_RELAY_SOURCES, [])
+        if user_input is not None:
+            text = user_input.get(CONF_RELAY_SOURCES, "")
+            try:
+                networks = parse_networks(text)
+            except ValueError:
+                errors[CONF_RELAY_SOURCES] = "invalid_sources"
+            else:
+                if any(net.prefixlen == 0 for net in networks):
+                    errors[CONF_RELAY_SOURCES] = "sources_too_wide"
+                else:
+                    return self.async_create_entry(
+                        data={
+                            **self.config_entry.options,
+                            CONF_RELAY_SOURCES: [str(net) for net in networks],
+                        }
+                    )
+            current = text
+        guard = await async_get_guard(self.hass)
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_RELAY_SOURCES,
+                    default=current if isinstance(current, str) else ", ".join(current),
+                ): TextSelector(TextSelectorConfig(multiline=True)),
+            }
+        )
+        return self.async_show_form(
+            step_id="relay",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"path": guard.path, "nginx": nginx_relay_snippet(guard.path)},
         )
 
     async def async_step_erase(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

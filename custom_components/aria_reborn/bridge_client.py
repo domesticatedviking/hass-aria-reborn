@@ -77,3 +77,15 @@ class BridgeClient:
             timeout=45,
             json={"interface": interface, "pairing_interface": pairing_interface},
         )
+
+    async def set_relay(self, path: str) -> dict[str, Any]:
+        """Give the bridge the path to relay the scale's requests to."""
+        return await self._request("POST", "/relay", json={"path": path})
+
+    async def scales(self) -> dict[str, Any]:
+        """Return the scales allowed on the bridge's network, and the firewall state."""
+        return await self._request("GET", "/scales")
+
+    async def set_scales(self, keep: list[str], learn: bool = False) -> dict[str, Any]:
+        """Keep only these scales; optionally let the next new scale in."""
+        return await self._request("POST", "/scales", json={"keep": keep, "learn": learn})

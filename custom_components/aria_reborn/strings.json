@@ -21,6 +21,8 @@
           "units": "Display units",
           "pair": "Pair a scale",
           "adapters": "Wi-Fi adapters",
+          "scales": "Allowed scales",
+          "relay": "Other reverse proxies",
           "erase": "Erase weigh-ins"
         }
       },
@@ -74,6 +76,28 @@
       "pair_ready": {
         "title": "Put the scale in setup mode",
         "description": "1. Take one battery out of the scale and wait 10 seconds.\n2. Put the battery back. The display shows **HI :)**, a version number, then **SETUP ACTIVE**.\n3. If it shows a weight or an error instead, step on the scale once; that makes it forget its old Wi-Fi settings.\n\nWhen the scale shows **SETUP ACTIVE**, select **Submit**. Home Assistant will find the scale and connect it to **{network}**. This takes up to two minutes."
+      },
+      "scales": {
+        "title": "Allowed scales",
+        "description": "Only these scales may join the Aria Reborn Wi-Fi Bridge's network and send weigh-ins; other devices are turned away, even with the Wi-Fi password.\n\nAllowed: **{allowed}**\n{learning}\n\nFirewall on the scale's network: {firewall}\nRelay key received by the bridge: {relay}\n\nTo add a new or replacement scale, use **Pair a scale**: the next new scale that weighs in within an hour is added. Then come back here and untick the old one.",
+        "data": {
+          "keep": "Scales to keep",
+          "learn": "Let the next new scale in"
+        },
+        "data_description": {
+          "keep": "Untick a scale you no longer use. If none are left, the next device to send a weigh-in is allowed.",
+          "learn": "For a scale that already has this network's settings. For the next hour, the first new scale to send a weigh-in is added."
+        }
+      },
+      "relay": {
+        "title": "Other reverse proxies",
+        "description": "Only needed if you run your own reverse proxy for the scale instead of the Aria Reborn Wi-Fi Bridge or Redirect Proxy app (for example on Home Assistant Container, or on another machine). The apps set this up by themselves.\n\nFor security, Home Assistant answers the scale only on this relay path, which is secret: don't share it.\n\n`{path}`\n\nIn nginx, in the `server` that answers `www.fitbit.com` on port 80:\n\n```\n{nginx}\n```\n\nDon't add X-Forwarded-For or similar headers, and never expose this proxy to the internet. A proxy on this machine needs nothing more. A proxy on another machine must be listed below.",
+        "data": {
+          "relay_sources": "Addresses allowed to relay the scale"
+        },
+        "data_description": {
+          "relay_sources": "IP addresses or networks of your reverse proxy, separated by commas, for example 192.168.1.20. Leave empty if the proxy runs on this machine."
+        }
       }
     },
     "progress": {
@@ -82,7 +106,9 @@
     "error": {
       "ssid_required": "Enter the network name.",
       "nothing_selected": "Choose at least one person or the scale.",
-      "confirm_required": "Turn on “I understand this can't be undone” to confirm."
+      "confirm_required": "Turn on “I understand this can't be undone” to confirm.",
+      "invalid_sources": "Enter IP addresses or networks, such as 192.168.1.20 or 192.168.1.0/24, separated by commas.",
+      "sources_too_wide": "That allows every address. Enter your proxy's own address."
     },
     "abort": {
       "bridge_not_found": "The Aria Reborn Wi-Fi Bridge app isn't running. Install and start it from Apps (see the README), or use the laptop script in the repository's tools folder to pair the scale.",
@@ -96,7 +122,8 @@
       "adapters_saved": "The scale's network now runs on {network}, and pairing uses {pairing}.",
       "adapters_failed": "The choice was saved, but the scale's network didn't start on {network}: {message} Choose another adapter, or check the Aria Reborn Wi-Fi Bridge app's log.",
       "bridge_outdated": "Update the Aria Reborn Wi-Fi Bridge app to version 0.2.0 or later to choose its Wi-Fi adapters here.",
-      "adapters_rejected": "The adapters weren't changed: {message}"
+      "adapters_rejected": "The adapters weren't changed: {message}",
+      "scales_saved": "Saved. Allowed scales: **{allowed}**\n{learning}\n\nThe Wi-Fi's list is updated once no scale is sending."
     }
   },
   "selector": {
@@ -215,6 +242,20 @@
       "abort": {
         "reconfigure_successful": "The profile was updated. The scale picks up the change on its next upload."
       }
+    }
+  },
+  "issues": {
+    "bridge_outdated": {
+      "title": "Update the Aria Reborn Wi-Fi Bridge app",
+      "description": "For security, Aria Reborn now accepts the scale's weigh-ins only through the relay key it gives the Wi-Fi Bridge app, and this version of the app can't use it. Weigh-ins are refused until you update it: **Settings > Apps > Aria Reborn Wi-Fi Bridge > Update**. The scale doesn't need to be paired again."
+    },
+    "proxy_outdated": {
+      "title": "Update the Aria Reborn Redirect Proxy app",
+      "description": "For security, Aria Reborn now accepts the scale's weigh-ins only through a relay key, and this version of the Redirect Proxy app can't use it. Weigh-ins are refused until you update it: **Settings > Apps > Aria Reborn Redirect Proxy > Update**. This notice goes away after the next weigh-in."
+    },
+    "bridge_firewall": {
+      "title": "The Aria scale's Wi-Fi network has no firewall",
+      "description": "The Aria Reborn Wi-Fi Bridge app couldn't set up its firewall, so a device that joins the scale's network could reach other services on this machine. The scale still works. Details: {error}\n\nRestart the app; if this stays, open an issue with the app's log."
     }
   }
 }

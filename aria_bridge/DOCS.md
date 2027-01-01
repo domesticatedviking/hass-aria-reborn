@@ -105,6 +105,29 @@ the scale's network up while pairing. A second USB adapter guarantees it.
 | WPA compatibility mode | off | Also allows older WPA encryption. Turn on only if the scale can't join. |
 | Home Assistant address | `http://127.0.0.1:8123` | Change to `https://127.0.0.1:8123` if Home Assistant itself uses HTTPS. |
 
+## Security
+
+The scale's network is for the scale alone:
+
+- **Firewall:** devices on it get an address (DHCP), name lookups (DNS) and
+  the scale relay, nothing else. They can't reach Home Assistant, other apps
+  or your home network, and nothing is routed in or out. The rules are in the
+  app's own nftables table (`inet aria_bridge`), or its own iptables chains
+  where nftables isn't available. Home Assistant's and Docker's rules aren't
+  touched, and stopping the app removes the app's rules.
+- **Only your scale:** the app remembers your scale's MAC address after its
+  first weigh-in and turns other devices away, at the Wi-Fi and at the relay,
+  even if they have the password. After pairing a scale to this network, the
+  next new scale that weighs in within an hour is added. See and remove scales
+  under **Configure → Allowed scales** in the integration.
+- **Relay key:** the app passes the scale's requests to Home Assistant on a
+  secret path that the Aria Reborn integration gives it automatically. Home
+  Assistant refuses the scale's requests from anywhere else: the LAN, the
+  internet or a tunnel.
+
+See [SECURITY.md](https://github.com/domesticatedviking/hass-aria-reborn/blob/main/SECURITY.md)
+for details, upgrading and rolling back.
+
 ## Recovering a scale
 
 Pairing never touches the scale's firmware, and a failed attempt can always be
@@ -135,3 +158,12 @@ the repository's `tools` folder.
 - **The scale joined but no weigh-ins appear**: the log shows each request
   from the scale. If there are none, check that the integration is set up. If
   requests appear with errors, check the Home Assistant address option.
+- **"Turned away … not an allowed scale"**: a device other than your scale
+  sent a request. If it's a new scale, pair it from Home Assistant, or use
+  **Configure → Allowed scales → Let the next new scale in**.
+- **"No relay key from the Aria Reborn integration yet"**: update the
+  integration to 0.4.0 or later and restart Home Assistant. Until then the app
+  uses the old public routes, so weigh-ins keep working.
+- **"Could not set up the firewall"**: the scale still works, but devices on
+  its network aren't restricted. Restart the app; if it persists, open an
+  issue with the log.

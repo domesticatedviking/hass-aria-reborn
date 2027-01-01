@@ -9,6 +9,8 @@ from .protocol import Unit
 DOMAIN: Final = "aria_reborn"
 
 CONF_SCALE_UNIT: Final = "scale_unit"
+# Addresses of reverse proxies, other than the apps, allowed to relay the scale.
+CONF_RELAY_SOURCES: Final = "relay_sources"
 DEFAULT_SCALE_UNIT: Final = "kg"
 
 SCALE_UNITS: Final[dict[str, Unit]] = {

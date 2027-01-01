@@ -22,7 +22,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.aria_reborn.const import CONF_GENDER, CONF_HEIGHT_MM
 
-from .conftest import make_upload
+from .conftest import make_upload, relay_path
 from .test_init import _profile, _setup, _users_in_response
 
 SCALE_WEIGHT = "sensor.aria_0a1b2c_latest_weight"
@@ -93,7 +93,7 @@ async def test_erase(hass: HomeAssistant, hass_client_no_auth) -> None:
         ],
         scale_timestamp=now,
     )
-    assert (await client.post("/scale/upload", data=upload)).status == 200
+    assert (await client.post(await relay_path(hass) + "/scale/upload", data=upload)).status == 200
     await hass.async_block_till_done()
     for entity_id in ("sensor.erik_weight", "sensor.sam_weight", SCALE_WEIGHT):
         _import_weights(hass, entity_id)
@@ -144,7 +144,7 @@ async def test_erase(hass: HomeAssistant, hass_client_no_auth) -> None:
     assert "59.4" in await _history(hass, "sensor.sam_weight")
 
     # The scale expects Erik at his profile weight again; Sam's learned weight stays.
-    response = await client.post("/scale/upload", data=make_upload([]))
+    response = await client.post(await relay_path(hass) + "/scale/upload", data=make_upload([]))
     assert _users_in_response(await response.read()) == [
         (1, "ERIK", 78_000, 86_000),
         (2, "SAM", 55_400, 63_400),

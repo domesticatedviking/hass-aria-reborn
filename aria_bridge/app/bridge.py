@@ -5,7 +5,10 @@ Runs on Home Assistant OS as an add-on with host networking. It:
 * runs an access point (hostapd) that only the scale joins,
 * answers DHCP and DNS on it (dnsmasq), sending every name, including
   www.fitbit.com, to the bridge itself,
-* forwards the scale's ``/scale/*`` requests to Home Assistant,
+* relays the scale's ``/scale/*`` requests to Home Assistant, on a secret path
+  the integration gives it, and only for the scale's own MAC address,
+* firewalls that network: its devices get DHCP, DNS and the relay, nothing
+  else, and nothing is routed from it,
 * pairs scales: it joins a scale's setup network ("Aria XXXXXX") and sends it
   Wi-Fi settings, then goes back to running the access point,
 * offers a small JSON API on 127.0.0.1 so the Aria Reborn integration can
@@ -588,9 +591,16 @@ def select_adapters(adapters: list[Adapter], options: Options, choice: AdapterCh
 
 
 def hostapd_config(
-    options: Options, password: str, interface: str, channel: int | None = None
+    options: Options,
+    password: str,
+    interface: str,
+    channel: int | None = None,
+    accept_file: Path | None = None,
 ) -> str:
-    """Configuration for the scale's access point."""
+    """Configuration for the scale's access point.
+
+    With ``accept_file``, only the MAC addresses listed in it may join.
+    """
     lines = [
         f"interface={interface}",
         "driver=nl80211",
@@ -609,6 +619,8 @@ def hostapd_config(
         lines += ["wpa=3", "wpa_pairwise=TKIP CCMP", "rsn_pairwise=CCMP"]
     else:
         lines += ["wpa=2", "rsn_pairwise=CCMP"]
+    if accept_file is not None:
+        lines += ["macaddr_acl=1", f"accept_mac_file={accept_file}"]
     return "\n".join(lines) + "\n"
 
 
@@ -638,13 +650,25 @@ class AccessPoint:
     """hostapd and dnsmasq on one interface."""
 
     def __init__(
-        self, runner: Runner, radio: Radio | None, options: Options, password: str, run_dir: Path
+        self,
+        runner: Runner,
+        radio: Radio | None,
+        options: Options,
+        password: str,
+        run_dir: Path,
+        *,
+        firewall: Firewall | None = None,
+        acl=None,
     ) -> None:
         self.runner = runner
         self.radio = radio
         self.options = options
         self.password = password
         self.run_dir = run_dir
+        self.firewall = firewall
+        # Returns the MACs allowed to join, or None for any device.
+        self._acl = acl or (lambda: None)
+        self.applied_acl: list[str] | None = None
         self._procs: list[subprocess.Popen] = []
         self._lock = threading.RLock()
         self.error: str | None = None
@@ -672,10 +696,21 @@ class AccessPoint:
             self.error = "No Wi-Fi adapter is available for the scale's network"
             raise BridgeError(self.error)
         iface = self.radio.interface
+        # The firewall goes up before any device can join.
+        if self.firewall is not None:
+            self.firewall.apply(iface)
         self.radio.prepare()
         self.radio.add_address(f"{AP_ADDRESS}/{AP_NETWORK.prefixlen}")
+        acl = self._acl()
+        accept_file = None
+        if acl is not None:
+            accept_file = self.run_dir / "hostapd.accept"
+            accept_file.write_text("".join(f"{mac}\n" for mac in acl))
+        self.applied_acl = acl
         hostapd_conf = self.run_dir / "hostapd.conf"
-        hostapd_conf.write_text(hostapd_config(self.options, self.password, iface, self.channel))
+        hostapd_conf.write_text(
+            hostapd_config(self.options, self.password, iface, self.channel, accept_file)
+        )
         dnsmasq_conf = self.run_dir / "dnsmasq.conf"
         dnsmasq_conf.write_text(dnsmasq_config(iface, self.lease_file))
         self._procs.append(self.runner.start("hostapd", str(hostapd_conf)))
@@ -688,7 +723,13 @@ class AccessPoint:
             self.error = "hostapd or dnsmasq exited; see the app log"
             raise BridgeError(self.error)
         _LOGGER.info(
-            "Wi-Fi network %r is up on %s, channel %s", self.options.ssid, iface, self.channel
+            "Wi-Fi network %r is up on %s, channel %s; %s",
+            self.options.ssid,
+            iface,
+            self.channel,
+            "any device with the password may join (learning the scale)"
+            if acl is None
+            else f"only {', '.join(acl)} may join",
         )
 
     def stop(self) -> None:
@@ -810,6 +851,8 @@ class Pairer:
         self._fetch_page = fetch_page
         self._sleep = sleep or (lambda seconds: time.sleep(seconds))
         self.status = PairingStatus()
+        # Called with the network name after a scale accepts its settings.
+        self.on_paired = lambda ssid: None
         self._cancel = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -908,6 +951,7 @@ class Pairer:
             self._set("sending", f"Sending settings for {ssid!r} to {scale}")
             self._send_until_accepted(scale, ssid, password)
             self._set("done", f"{scale} accepted the settings for {ssid!r}")
+            self.on_paired(ssid)
         except Exception as err:
             _LOGGER.exception("Pairing failed")
             self._set("error", str(err) or err.__class__.__name__)
@@ -1017,6 +1061,333 @@ class Pairer:
 
 
 # --------------------------------------------------------------------------
+# Security: the relay key, the scales allowed on the network, the firewall
+
+# The scale's requests the relay passes on; Home Assistant serves nothing else
+# for it. Anything more (other paths, "..", encoded characters) gets a 404.
+SCALE_REQUEST_RE = re.compile(r"^/scale/(upload|register|validate)(\?[A-Za-z0-9=&%._~+-]*)?$")
+RELAY_PATH_RE = re.compile(r"^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$")
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+# After a scale is paired to this network, the next new device that uploads a
+# weigh-in within this time is added to the allowed scales.
+LEARN_WINDOW = 60 * 60
+# Changes to the Wi-Fi's MAC filter wait until the scale has been quiet this long,
+# so a weigh-in isn't cut off by the network restarting.
+ACL_QUIET_TIME = 90
+
+PROC_ARP = Path("/proc/net/arp")
+
+
+def normalize_mac(value: str) -> str | None:
+    """``20F85E0A1B2C`` or ``20-f8-...`` as ``20:f8:5e:0a:1b:2c``; None if invalid."""
+    digits = re.sub(r"[^0-9A-Fa-f]", "", value or "")
+    if len(digits) != 12:
+        return None
+    return ":".join(digits[i : i + 2] for i in range(0, 12, 2)).lower()
+
+
+class ScaleGate:
+    """Decides which devices on the scale's network the relay answers.
+
+    * The relay key: a secret path prefix from the Aria Reborn integration.
+      Requests are relayed to it instead of the public ``/scale/*`` routes.
+    * The allowed scales: MAC addresses. While none are known (after an
+      upgrade) or for an hour after pairing a scale to this network, the next
+      device to upload a valid weigh-in is added ("learning"). MAC addresses can
+      be copied, so this is a second layer behind the Wi-Fi password.
+    """
+
+    def __init__(self, data_dir: Path, arp_file: Path = PROC_ARP, clock=time.time) -> None:
+        self._relay_file = data_dir / "relay.json"
+        self._scales_file = data_dir / "scales.json"
+        self._arp_file = arp_file
+        self._clock = clock
+        self._lock = threading.RLock()
+        self.interface: str | None = None
+        self.lease_file: Path | None = None
+        self.last_request = -float("inf")
+        self.relay_path: str | None = None
+        self.allowed: dict[str, dict[str, Any]] = {}
+        self.learn_until: float | None = None
+        self._load()
+
+    # -- storage ------------------------------------------------------------
+
+    def _load(self) -> None:
+        try:
+            relay = json.loads(self._relay_file.read_text())
+            path = relay.get("path")
+            if isinstance(path, str) and RELAY_PATH_RE.fullmatch(path):
+                self.relay_path = path
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            scales = json.loads(self._scales_file.read_text())
+            for mac, info in dict(scales.get("allowed", {})).items():
+                if (norm := normalize_mac(mac)) is not None:
+                    self.allowed[norm] = dict(info) if isinstance(info, dict) else {}
+            until = scales.get("learn_until")
+            self.learn_until = float(until) if until else None
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+
+    def _save_scales(self) -> None:
+        data = {"allowed": self.allowed, "learn_until": self.learn_until}
+        try:
+            self._scales_file.write_text(json.dumps(data, indent=2))
+        except OSError as err:
+            _LOGGER.warning("Could not save the allowed scales: %s", err)
+
+    # -- relay key ----------------------------------------------------------
+
+    def set_relay_path(self, path: Any) -> bool:
+        """Store the relay path from Home Assistant. Returns whether it changed."""
+        if not isinstance(path, str) or not RELAY_PATH_RE.fullmatch(path) or len(path) > 200:
+            raise BridgeError("invalid relay path")
+        with self._lock:
+            if path == self.relay_path:
+                return False
+            self.relay_path = path
+            try:
+                self._relay_file.write_text(json.dumps({"path": path}))
+            except OSError as err:
+                _LOGGER.warning("Could not save the relay key: %s", err)
+            _LOGGER.info("Received the relay key from Home Assistant")
+            return True
+
+    # -- allowed scales -----------------------------------------------------
+
+    @property
+    def learning(self) -> bool:
+        with self._lock:
+            if not self.allowed:
+                return True
+            return self.learn_until is not None and self._clock() < self.learn_until
+
+    def open_learning(self, seconds: float = LEARN_WINDOW) -> None:
+        with self._lock:
+            self.learn_until = self._clock() + seconds
+            self._save_scales()
+        _LOGGER.info(
+            "The next new scale to weigh in within %d minutes will be allowed", seconds // 60
+        )
+
+    def is_allowed(self, mac: str | None) -> bool:
+        with self._lock:
+            if self.learning:
+                return True
+            return mac is not None and mac in self.allowed
+
+    def learn(self, mac: str | None) -> bool:
+        """Remember a device that uploaded a valid weigh-in, if learning."""
+        if mac is None:
+            return False
+        with self._lock:
+            if mac in self.allowed:
+                self.allowed[mac]["last_seen"] = int(self._clock())
+                self._save_scales()
+                return False
+            if not self.learning:
+                return False
+            now = int(self._clock())
+            self.allowed[mac] = {"added": now, "last_seen": now}
+            self.learn_until = None
+            self._save_scales()
+        _LOGGER.info("Scale %s is now allowed on the network; other devices are turned away", mac)
+        return True
+
+    def keep_only(self, macs: list[Any]) -> None:
+        """Forget every allowed scale not in ``macs``."""
+        keep = {normalize_mac(str(m)) for m in macs}
+        with self._lock:
+            self.allowed = {m: info for m, info in self.allowed.items() if m in keep}
+            self._save_scales()
+        _LOGGER.info(
+            "Allowed scales: %s", ", ".join(sorted(self.allowed)) or "none; learning the next one"
+        )
+
+    def acl(self) -> list[str] | None:
+        """MACs for the Wi-Fi's filter, or None to let any device join (learning)."""
+        with self._lock:
+            return None if self.learning else sorted(self.allowed)
+
+    def info(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "allowed": [{"mac": mac, **info} for mac, info in sorted(self.allowed.items())],
+                "learning": self.learning,
+                "learn_until": self.learn_until if self.allowed else None,
+                "relay": self.relay_path is not None,
+            }
+
+    # -- who is asking ------------------------------------------------------
+
+    def client_mac(self, ip: str) -> str | None:
+        """The MAC address behind an IP on the scale's network.
+
+        The kernel's neighbour table shows the device that actually answers for
+        the address; DHCP leases are only a fallback.
+        """
+        interface = self.interface
+        try:
+            lines = self._arp_file.read_text().splitlines()[1:]
+        except OSError:
+            lines = []
+        for line in lines:
+            parts = line.split()
+            if len(parts) >= 6 and parts[0] == ip and parts[5] == interface:
+                mac = normalize_mac(parts[3])
+                if mac and mac != "00:00:00:00:00:00":
+                    return mac
+        if self.lease_file is not None:
+            try:
+                for line in self.lease_file.read_text().splitlines():
+                    parts = line.split()
+                    if len(parts) >= 3 and parts[2] == ip:
+                        return normalize_mac(parts[1])
+            except OSError:
+                pass
+        return None
+
+
+class Firewall:
+    """Keeps devices on the scale's network to DHCP, DNS and the relay.
+
+    Everything lives in one nftables table of our own, ``inet aria_bridge``, so
+    Home Assistant's and Docker's rules are never touched; stopping deletes the
+    table. Where nftables isn't available, iptables chains of our own
+    (ARIA_BRIDGE_*) are used, with a single jump from INPUT and FORWARD each.
+    """
+
+    TABLE = "aria_bridge"
+    CHAIN_IN = "ARIA_BRIDGE_IN"
+    CHAIN_FWD = "ARIA_BRIDGE_FWD"
+
+    def __init__(self, runner: Runner, run_dir: Path) -> None:
+        self.runner = runner
+        self.run_dir = run_dir
+        self.backend: str | None = None
+        self.interface: str | None = None
+        self.error: str | None = None
+
+    def ruleset(self, interface: str) -> str:
+        """The nftables table. Re-applying it replaces the old one atomically."""
+        return f"""table inet {self.TABLE}
+delete table inet {self.TABLE}
+table inet {self.TABLE} {{
+    chain input {{
+        type filter hook input priority -5; policy accept;
+        iifname "{interface}" jump from_scale_network
+        iifname != {{ "{interface}", "lo" }} ip daddr {AP_NETWORK} drop
+    }}
+    chain from_scale_network {{
+        udp dport 67 accept
+        ip daddr {AP_ADDRESS} udp dport 53 accept
+        ip daddr {AP_ADDRESS} tcp dport {{ 53, 80 }} accept
+        drop
+    }}
+    chain forward {{
+        type filter hook forward priority -5; policy accept;
+        iifname "{interface}" drop
+        oifname "{interface}" drop
+        ip saddr {AP_NETWORK} drop
+        ip daddr {AP_NETWORK} drop
+    }}
+}}
+"""
+
+    def iptables_rules(self, interface: str) -> list[tuple[str, ...]]:
+        net, addr = str(AP_NETWORK), AP_ADDRESS
+        i, f = self.CHAIN_IN, self.CHAIN_FWD
+        v4 = [
+            ("-A", i, "-i", "lo", "-j", "RETURN"),
+            ("-A", i, "-i", interface, "-p", "udp", "--dport", "67", "-j", "RETURN"),
+            ("-A", i, "-i", interface, "-d", addr, "-p", "udp", "--dport", "53", "-j", "RETURN"),
+            ("-A", i, "-i", interface, "-d", addr, "-p", "tcp", "--dport", "53", "-j", "RETURN"),
+            ("-A", i, "-i", interface, "-d", addr, "-p", "tcp", "--dport", "80", "-j", "RETURN"),
+            ("-A", i, "-i", interface, "-j", "DROP"),
+            ("-A", i, "-d", net, "-j", "DROP"),
+            ("-A", f, "-i", interface, "-j", "DROP"),
+            ("-A", f, "-o", interface, "-j", "DROP"),
+            ("-A", f, "-s", net, "-j", "DROP"),
+            ("-A", f, "-d", net, "-j", "DROP"),
+        ]
+        v6 = [
+            ("-A", i, "-i", interface, "-j", "DROP"),
+            ("-A", f, "-i", interface, "-j", "DROP"),
+            ("-A", f, "-o", interface, "-j", "DROP"),
+        ]
+        return [("iptables", *r) for r in v4] + [("ip6tables", *r) for r in v6]
+
+    def apply(self, interface: str) -> None:
+        """Put the rules in place for this interface. Never raises."""
+        self.interface = interface
+        try:
+            conf = self.run_dir / "firewall.nft"
+            conf.write_text(self.ruleset(interface))
+            self.runner.run("nft", "-f", str(conf))
+            self.backend, self.error = "nftables", None
+        except (BridgeError, OSError) as nft_err:
+            try:
+                self._apply_iptables(interface)
+                self.backend, self.error = "iptables", None
+            except (BridgeError, OSError) as ipt_err:
+                self.backend = None
+                self.error = (
+                    "Could not set up the firewall for the scale's network "
+                    f"(nftables: {nft_err}; iptables: {ipt_err})"
+                )
+                _LOGGER.error(
+                    "%s. Devices on the scale's network can reach this machine's other "
+                    "services until this is fixed.",
+                    self.error,
+                )
+                return
+        _LOGGER.info(
+            "Firewall (%s): devices on %s may only use DHCP, DNS and the scale relay",
+            self.backend,
+            interface,
+        )
+
+    def _apply_iptables(self, interface: str) -> None:
+        self._remove_iptables()
+        for tool in ("iptables", "ip6tables"):
+            for chain in (self.CHAIN_IN, self.CHAIN_FWD):
+                self.runner.run(tool, "-N", chain)
+        for rule in self.iptables_rules(interface):
+            self.runner.run(*rule)
+        for tool in ("iptables", "ip6tables"):
+            self.runner.run(tool, "-I", "INPUT", "1", "-j", self.CHAIN_IN)
+            self.runner.run(tool, "-I", "FORWARD", "1", "-j", self.CHAIN_FWD)
+
+    def _remove_iptables(self) -> None:
+        for tool in ("iptables", "ip6tables"):
+            for parent, chain in (("INPUT", self.CHAIN_IN), ("FORWARD", self.CHAIN_FWD)):
+                # Remove every jump we added, however many there are.
+                for _ in range(10):
+                    try:
+                        self.runner.run(tool, "-D", parent, "-j", chain)
+                    except (BridgeError, OSError):
+                        break
+                self.runner.run(tool, "-F", chain, check=False)
+                self.runner.run(tool, "-X", chain, check=False)
+
+    def remove(self) -> None:
+        """Delete our rules, and only ours."""
+        if self.backend == "nftables":
+            self.runner.run("nft", "delete", "table", "inet", self.TABLE, check=False)
+        elif self.backend == "iptables":
+            self._remove_iptables()
+        if self.backend:
+            _LOGGER.info("Firewall rules for the scale's network removed")
+        self.backend = None
+
+    def info(self) -> dict[str, Any]:
+        return {"active": self.backend is not None, "backend": self.backend, "error": self.error}
+
+
+# --------------------------------------------------------------------------
 # HTTP: the scale-facing proxy and the integration-facing API
 
 
@@ -1032,25 +1403,33 @@ class _FreebindServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def make_proxy_handler(upstream: str) -> type[BaseHTTPRequestHandler]:
-    """Forward the scale's /scale/* requests to Home Assistant."""
+def make_proxy_handler(
+    upstream: str, gate: ScaleGate | None = None
+) -> type[BaseHTTPRequestHandler]:
+    """Relay the scale's /scale/* requests to Home Assistant.
+
+    With a gate, only devices on the scale's network, and only allowed scales,
+    get an answer; everything else gets a 404. Requests go to the integration's
+    secret relay path once it has been received, and no header from the client
+    is passed on except Content-Type.
+    """
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # Home Assistant on this same machine
+    base = upstream.rstrip("/")
+    warned: set[str] = set()
+
+    def warn_once(key: str, message: str, *args: Any) -> None:
+        if key not in warned:
+            warned.add(key)
+            _LOGGER.warning(message, *args)
 
     class ProxyHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "AriaBridge"
 
-        def _forward(self) -> None:
-            if not self.path.startswith("/scale/"):
-                self._reply(HTTPStatus.NOT_FOUND, b"", "text/plain")
-                return
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else None
-            request = urllib.request.Request(
-                upstream.rstrip("/") + self.path, data=body, method=self.command
-            )
+        def _send(self, url: str, body: bytes | None) -> tuple[int, bytes, str]:
+            request = urllib.request.Request(url, data=body, method=self.command)
             if body is not None:
                 request.add_header(
                     "Content-Type",
@@ -1058,14 +1437,78 @@ def make_proxy_handler(upstream: str) -> type[BaseHTTPRequestHandler]:
                 )
             try:
                 with urllib.request.urlopen(request, timeout=15, context=context) as resp:
-                    status, data = resp.status, resp.read()
-                    content_type = resp.headers.get("Content-Type", "application/octet-stream")
+                    return (
+                        resp.status,
+                        resp.read(),
+                        resp.headers.get("Content-Type", "application/octet-stream"),
+                    )
             except urllib.error.HTTPError as err:
-                status, data = err.code, err.read()
-                content_type = err.headers.get("Content-Type", "text/plain")
+                return err.code, err.read(), err.headers.get("Content-Type", "text/plain")
             except (urllib.error.URLError, OSError) as err:
                 _LOGGER.warning("Home Assistant unreachable at %s: %s", upstream, err)
-                status, data, content_type = HTTPStatus.BAD_GATEWAY, b"", "text/plain"
+                return HTTPStatus.BAD_GATEWAY, b"", "text/plain"
+
+        def _forward(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 65536:
+                self.close_connection = True
+                self._reply(HTTPStatus.NOT_FOUND, b"", "text/plain")
+                return
+            body = self.rfile.read(length) if length else None
+            match = SCALE_REQUEST_RE.fullmatch(self.path)
+            if match is None:
+                self._reply(HTTPStatus.NOT_FOUND, b"", "text/plain")
+                return
+            mac = None
+            if gate is not None:
+                client = self.client_address[0]
+                try:
+                    on_network = ipaddress.ip_address(client) in AP_NETWORK
+                except ValueError:
+                    on_network = False
+                if not on_network:
+                    _LOGGER.warning("Turned away %s: not on the scale's network", client)
+                    self._reply(HTTPStatus.NOT_FOUND, b"", "text/plain")
+                    return
+                mac = gate.client_mac(client)
+                if not gate.is_allowed(mac):
+                    _LOGGER.warning(
+                        "Turned away %s (%s): not an allowed scale. To add a new scale, "
+                        "pair it from Home Assistant",
+                        client,
+                        mac or "unknown MAC",
+                    )
+                    self._reply(HTTPStatus.NOT_FOUND, b"", "text/plain")
+                    return
+                gate.last_request = time.monotonic()
+
+            relay = gate.relay_path if gate is not None else None
+            if relay:
+                status, data, content_type = self._send(base + relay + self.path, body)
+                if status == HTTPStatus.NOT_FOUND:
+                    # Home Assistant doesn't know this key (an older integration, or
+                    # a new key not received yet): try the old public route.
+                    warn_once(
+                        "relay404",
+                        "Home Assistant didn't accept the relay key; using /scale/ directly. "
+                        "Update the Aria Reborn integration if this keeps happening.",
+                    )
+                    status, data, content_type = self._send(base + self.path, body)
+            else:
+                warn_once(
+                    "norelay",
+                    "No relay key from the Aria Reborn integration yet; using /scale/ "
+                    "directly. Update the integration to 0.4.0 or later.",
+                )
+                status, data, content_type = self._send(base + self.path, body)
+
+            if (
+                gate is not None
+                and status == HTTPStatus.OK
+                and match.group(1) == "upload"
+                and self.command == "POST"
+            ):
+                gate.learn(mac)
             self._reply(status, data, content_type)
 
         def _reply(self, status: int, data: bytes, content_type: str) -> None:
@@ -1075,7 +1518,12 @@ def make_proxy_handler(upstream: str) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(data)
 
+        def _not_found(self) -> None:
+            self.close_connection = True
+            self._reply(HTTPStatus.NOT_FOUND, b"", "text/plain")
+
         do_GET = do_POST = _forward
+        do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _not_found
 
         def log_message(self, fmt: str, *args: Any) -> None:
             _LOGGER.info("Scale %s: %s", self.client_address[0], fmt % args)
@@ -1094,6 +1542,7 @@ class Bridge:
         run_dir: Path,
         data_dir: Path | None = None,
         sys_net: Path = SYS_NET,
+        arp_file: Path = PROC_ARP,
     ) -> None:
         self.options = options
         self.password = password
@@ -1105,8 +1554,14 @@ class Bridge:
         self.selection: Selection | None = None
         self.ap_radio: Radio | None = None
         self.pair_radio: Radio | None = None
-        self.access_point = AccessPoint(runner, None, options, password, run_dir)
+        self.gate = ScaleGate(data_dir or run_dir, arp_file=arp_file)
+        self.firewall = Firewall(runner, run_dir)
+        self.access_point = AccessPoint(
+            runner, None, options, password, run_dir, firewall=self.firewall, acl=self.gate.acl
+        )
+        self.gate.lease_file = self.access_point.lease_file
         self.pairer = Pairer(None, self.access_point, shares_radio=True)
+        self.pairer.on_paired = self._paired
         self._lock = threading.RLock()
         self._last_report: tuple[Any, ...] | None = None
 
@@ -1140,6 +1595,7 @@ class Bridge:
             for radio in {r.interface: r for r in (self.ap_radio, self.pair_radio) if r}.values():
                 radio.take_from_networkmanager()
             self.access_point.radio = self.ap_radio
+            self.gate.interface = interface
             self.pairer.radio = self.pair_radio
             self.pairer.shares_radio = self.pair_radio is self.ap_radio
             return True
@@ -1193,6 +1649,32 @@ class Bridge:
                 self.access_point.start()
             except BridgeError as err:
                 _LOGGER.error("%s", err)
+        else:
+            self.apply_acl()
+
+    def apply_acl(self, force: bool = False) -> bool:
+        """Restart the network if the allowed scales changed and the scale is quiet."""
+        with self._lock:
+            if self.pairer.busy or not self.access_point.running:
+                return False
+            wanted = self.gate.acl()
+            if wanted == self.access_point.applied_acl:
+                return False
+            # Letting a new scale in (after pairing) can't wait; shutting the
+            # door waits until no weigh-in is being sent.
+            quiet = time.monotonic() - self.gate.last_request >= ACL_QUIET_TIME
+            if not (quiet or force or wanted is None):
+                return False
+            _LOGGER.info("Updating the Wi-Fi's list of allowed scales")
+            try:
+                self.access_point.start()
+            except BridgeError as err:
+                _LOGGER.error("%s", err)
+            return True
+
+    def _paired(self, ssid: str) -> None:
+        if ssid == self.options.ssid:
+            self.gate.open_learning()
 
     def _save_choice(self) -> None:
         try:
@@ -1296,10 +1778,26 @@ class Bridge:
 
     # -- status and pairing -------------------------------------------------
 
+    def security(self) -> dict[str, Any]:
+        return {"firewall": self.firewall.info(), "scales": self.gate.info()}
+
+    def set_relay(self, request: dict[str, Any]) -> dict[str, Any]:
+        self.gate.set_relay_path(request.get("path"))
+        return {"ok": True, **self.security()}
+
+    def set_scales(self, request: dict[str, Any]) -> dict[str, Any]:
+        keep = request.get("keep")
+        if not isinstance(keep, list):
+            raise BridgeError("keep must be a list of MAC addresses")
+        self.gate.keep_only(keep)
+        if request.get("learn"):
+            self.gate.open_learning()
+        return self.security()
+
     def status(self) -> dict[str, Any]:
         selection = self.selection
         return {
-            "version": 2,
+            "version": 3,
             "network": {
                 "ssid": self.options.ssid,
                 "password": self.password,
@@ -1310,6 +1808,7 @@ class Bridge:
                 "clients": self.access_point.clients(),
             },
             "pairing": asdict(self.pairer.status),
+            "security": self.security(),
         }
 
     def start_pairing(self, request: dict[str, Any]) -> None:
@@ -1340,6 +1839,8 @@ def make_api_handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, bridge.status())
             elif self.path == "/adapters":
                 self._json(HTTPStatus.OK, bridge.adapters_info())
+            elif self.path == "/scales":
+                self._json(HTTPStatus.OK, bridge.security())
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -1349,6 +1850,9 @@ def make_api_handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except json.JSONDecodeError:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "invalid JSON"})
+                return
+            if not isinstance(body, dict):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "expected a JSON object"})
                 return
             if self.path == "/pair":
                 try:
@@ -1365,6 +1869,16 @@ def make_api_handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, bridge.choose_adapters(body))
                 except BridgeError as err:
                     self._json(HTTPStatus.CONFLICT, {"error": str(err)})
+            elif self.path == "/relay":
+                try:
+                    self._json(HTTPStatus.OK, bridge.set_relay(body))
+                except BridgeError as err:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(err)})
+            elif self.path == "/scales":
+                try:
+                    self._json(HTTPStatus.OK, bridge.set_scales(body))
+                except BridgeError as err:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(err)})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -1408,7 +1922,9 @@ def main() -> None:
 
     # The API runs even without a usable adapter, so Home Assistant can show
     # the adapters and why none could be used.
-    proxy = _FreebindServer((AP_ADDRESS, 80), make_proxy_handler(options.home_assistant_url))
+    proxy = _FreebindServer(
+        (AP_ADDRESS, 80), make_proxy_handler(options.home_assistant_url, bridge.gate)
+    )
     api = _FreebindServer((API_HOST, API_PORT), make_api_handler(bridge))
     serve(proxy)
     serve(api)
@@ -1434,6 +1950,7 @@ def main() -> None:
         proxy.shutdown()
         api.shutdown()
         bridge.use(None)
+        bridge.firewall.remove()
 
 
 if __name__ == "__main__":

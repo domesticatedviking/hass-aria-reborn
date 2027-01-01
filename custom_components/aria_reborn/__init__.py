@@ -6,9 +6,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .const import DATA_VIEWS_REGISTERED
-from .http import AriaRegisterView, AriaUploadView, AriaValidateView
+from .const import CONF_RELAY_SOURCES, DATA_VIEWS_REGISTERED
+from .http import VIEWS
 from .hub import AriaHub, profile_store
+from .relay import DATA_RELAY, KeyPusher, RelayGuard, async_get_guard, parse_networks
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 
@@ -20,14 +21,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: AriaConfigEntry) -> bool
     hub = AriaHub(hass, entry)
     await hub.async_load()
     entry.runtime_data = hub
+    guard = await async_get_guard(hass)
+    guard.extra_sources = tuple(parse_networks(entry.options.get(CONF_RELAY_SOURCES, [])))
 
     # Views can't be unregistered, so register them once per HA run; they look
     # up the loaded entry on each request.
     if not hass.data.get(DATA_VIEWS_REGISTERED):
-        hass.http.register_view(AriaUploadView())
-        hass.http.register_view(AriaRegisterView())
-        hass.http.register_view(AriaValidateView())
+        for view in VIEWS:
+            hass.http.register_view(view())
         hass.data[DATA_VIEWS_REGISTERED] = True
+
+    # Give the Wi-Fi Bridge app the relay key, now and from time to time.
+    entry.async_on_unload(KeyPusher(hass, guard).async_start())
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Adding, editing or removing a user profile reloads the entry.
@@ -46,6 +51,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AriaConfigEntry) -> boo
 async def async_remove_entry(hass: HomeAssistant, entry: AriaConfigEntry) -> None:
     """Delete stored data when the integration is removed."""
     await profile_store(hass, entry.entry_id).async_remove()
+    # A new key is made if the integration is added again.
+    guard: RelayGuard = hass.data.pop(DATA_RELAY, None) or RelayGuard(hass)
+    await guard.async_remove()
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: AriaConfigEntry) -> None:

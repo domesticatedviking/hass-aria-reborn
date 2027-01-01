@@ -8,6 +8,9 @@ The scale sends its data over plain HTTP to `www.fitbit.com`. Aria Reborn
 answers in Fitbit's place: point that hostname at Home Assistant and the scale
 uploads to you instead.
 
+**Version 0.4.0.** The integration and both apps always share the same
+version number; see the [changelog](CHANGELOG.md).
+
 ## Features
 
 - Scales are found automatically on their first upload
@@ -25,6 +28,9 @@ uploads to you instead.
   one-click pairing from Home Assistant, and no router or DNS changes
 - A laptop script to change the scale's Wi-Fi network without the app
   ([see below](#changing-the-scales-wi-fi-network))
+- **Locked down:** Home Assistant accepts the scale's data only from its
+  relay, never from the LAN or the internet, and the bridge's Wi-Fi is
+  firewalled and admits only your scale ([security](#security))
 
 ## Dashboard cards
 
@@ -131,23 +137,27 @@ Assistant OS. You need two things:
    **Home Assistant OS:** install the **Aria Reborn Redirect Proxy** app from this
    repository (add the repository as in option A).
 
-   **Other installs:** run any reverse proxy on port 80, for example nginx:
+   **Other installs:** run any reverse proxy on port 80. Home Assistant
+   accepts the scale's requests only on a secret relay path. Find it, with a
+   ready-made nginx block, under **Settings → Devices & services → Aria
+   Reborn → Configure → Other reverse proxies**. In nginx:
 
 ```nginx
 server {
     listen 80;
     server_name www.fitbit.com;
 
-    location /scale/ {
+    # From Configure → Other reverse proxies
+    location ~ ^/scale/(upload|register|validate)$ {
+        rewrite ^ /api/aria_reborn/relay/YOUR-KEY$uri break;
         proxy_pass http://homeassistant.local:8123;
-        proxy_http_version 1.1;
     }
 }
 ```
 
-Don't add `X-Forwarded-For` headers unless you have configured Home Assistant's
-`http: use_x_forwarded_for` and `trusted_proxies` options. Otherwise Home
-Assistant rejects the request.
+Don't add `X-Forwarded-For` or similar headers: the integration refuses
+requests that carry them. If the proxy runs on another machine, add its
+address on the same page. Never expose this proxy to the internet.
 
 To check it works, run this from any machine that uses the overridden DNS:
 
@@ -241,6 +251,22 @@ Without the script, this `curl` command does the same thing:
 ```bash
 curl 'http://192.168.240.1/scale/setup?ssid=YourNetwork&custom_password=YourPassword' -H 'Cookie: token=AAAAAA-AAAAAAAAA'
 ```
+
+## Security
+
+Anyone who could reach Home Assistant could once post weigh-ins or register
+made-up scales. From 0.4.0:
+
+- `/scale/*` on Home Assistant answers 404 to everyone. The scale's requests
+  are accepted only through its relay, on a secret path, from this machine,
+  and without proxy or tunnel headers. That rules out the LAN, a port
+  forward, Home Assistant Cloud and Cloudflare, Tailscale or NGINX tunnels.
+- The Wi-Fi Bridge firewalls the scale's network (DHCP, DNS and the relay
+  only) and admits only your scale's MAC address.
+
+**Update the apps first, then the integration.** [SECURITY.md](SECURITY.md)
+explains how it works and how to roll back. It also shows how to check that
+`/scale/*` returns 404 from your LAN and from outside.
 
 ## Limitations and roadmap
 

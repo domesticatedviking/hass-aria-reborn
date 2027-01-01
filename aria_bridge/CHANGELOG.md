@@ -1,5 +1,25 @@
 # Changelog
 
+From 0.4.0, the integration and both apps share one version number.
+
+## 0.4.0
+
+Security hardening. Updating keeps the scale paired and needs no settings
+changes; update this app before the integration.
+
+- The scale's requests go to Home Assistant on a secret relay path that the
+  Aria Reborn integration gives the app. Until it does (integration older than
+  0.4.0), the app uses `/scale/` as before.
+- Only the scale's requests are relayed (`/scale/upload`, `/scale/register`,
+  `/scale/validate`), and no headers from the client are passed on. Requests
+  from outside the scale's network get a 404.
+- Firewall for the scale's network: DHCP, DNS and the relay only, no routing,
+  no access from other interfaces. In the app's own nftables table (or
+  iptables chains); removed on stop.
+- The scale's MAC address is remembered on its first weigh-in; other devices
+  are turned away at the Wi-Fi and at the relay. Pairing a scale to this
+  network lets the next new scale in for an hour.
+
 ## 0.2.0
 
 - The Wi-Fi adapter is now picked automatically by default: a free adapter

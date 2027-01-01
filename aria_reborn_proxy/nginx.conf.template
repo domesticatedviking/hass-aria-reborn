@@ -7,19 +7,40 @@ events {
 }
 
 http {
-    access_log /dev/stdout;
+    # Logs the scale's own paths (/scale/...), never the relay key.
+    log_format scale '$remote_addr "$request_method $request_uri" $status';
+    access_log /dev/stdout scale;
     client_body_temp_path /tmp/nginx-body;
     proxy_temp_path /tmp/nginx-proxy;
     fastcgi_temp_path /tmp/nginx-fastcgi;
     uwsgi_temp_path /tmp/nginx-uwsgi;
     scgi_temp_path /tmp/nginx-scgi;
+    client_max_body_size 64k;
+    server_tokens off;
 
     server {
         listen 80 default_server;
 
-        # Only the scale's API is forwarded. No X-Forwarded-For header is
-        # added: Home Assistant rejects it unless trusted_proxies is set up.
-        location /scale/ {
+        # Only the scale's three requests are passed on, to the Aria Reborn
+        # integration's secret relay path (__RELAY__, empty until the
+        # integration provides one). No X-Forwarded-For is added: Home
+        # Assistant refuses it unless trusted_proxies is set up, and the
+        # integration refuses any request that carries it.
+        location ~ ^/scale/(upload|register|validate)$ {
+            set $scale_uri $uri;
+            rewrite ^ __RELAY__$uri break;
+            proxy_pass __HA_URL__;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_ssl_server_name on;
+            # An integration older than 0.4.0 has no relay path: use /scale/.
+            proxy_intercept_errors on;
+            error_page 404 = @public_route;
+        }
+
+        location @public_route {
+            rewrite ^ $scale_uri break;
             proxy_pass __HA_URL__;
             proxy_http_version 1.1;
             proxy_set_header Connection "";

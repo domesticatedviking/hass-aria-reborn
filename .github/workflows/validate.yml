@@ -60,4 +60,12 @@ jobs:
         run: >
           docker run --rm --entrypoint sh aria_bridge:test -c
           "hostapd -v; dnsmasq --version | head -1; iw --version; nmcli --version;
-          rfkill --version; ip -V; python3 -m py_compile /app/bridge.py && echo bridge.py OK"
+          rfkill --version; ip -V; nft --version; iptables --version; ip6tables --version;
+          python3 -m py_compile /app/bridge.py && echo bridge.py OK"
+      - name: Check the proxy's tools and nginx config
+        if: matrix.addon == 'aria_reborn_proxy'
+        run: >
+          docker run --rm --entrypoint sh aria_reborn_proxy:test -c
+          "curl --version | head -1; jq --version; mkdir -p /tmp/nginx-body;
+          sed -e 's|__HA_URL__|http://127.0.0.1:8123|' -e 's|__RELAY__|/api/aria_reborn/relay/test|'
+          /etc/aria-proxy/nginx.conf.template > /tmp/nginx.conf && nginx -t -c /tmp/nginx.conf"
