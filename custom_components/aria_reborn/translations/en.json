@@ -91,7 +91,7 @@
       },
       "relay": {
         "title": "Other reverse proxies",
-        "description": "Only needed if you run your own reverse proxy for the scale instead of the Aria Reborn Wi-Fi Bridge or Redirect Proxy app (for example on Home Assistant Container, or on another machine). The apps set this up by themselves.\n\nFor security, Home Assistant answers the scale only on this relay path, which is secret: don't share it.\n\n`{path}`\n\nIn nginx, in the `server` that answers `www.fitbit.com` on port 80:\n\n```\n{nginx}\n```\n\nDon't add X-Forwarded-For or similar headers, and never expose this proxy to the internet. A proxy on this machine needs nothing more. A proxy on another machine must be listed below.",
+        "description": "Only needed if you run your own reverse proxy for the scale instead of the Aria Reborn Wi-Fi Bridge or Redirect Proxy app (for example on Home Assistant Container, or on another machine). The apps set this up by themselves.\n\nFor security, Home Assistant answers the scale only on this relay path, which is secret: don't share it.\n\n`{path}`\n\nIn nginx, in the `server` that answers `{host}` on port 80:\n\n```\n{nginx}\n```\n\nDon't add X-Forwarded-For or similar headers, and never expose this proxy to the internet. A proxy on this machine needs nothing more. A proxy on another machine must be listed below.",
         "data": {
           "relay_sources": "Addresses allowed to relay the scale"
         },

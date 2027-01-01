@@ -426,7 +426,11 @@ class AriaRebornOptionsFlow(OptionsFlow):
             step_id="relay",
             data_schema=schema,
             errors=errors,
-            description_placeholders={"path": guard.path, "nginx": nginx_relay_snippet(guard.path)},
+            description_placeholders={
+                "path": guard.path,
+                "nginx": nginx_relay_snippet(guard.path),
+                "host": "www.fitbit.com",
+            },
         )
 
     async def async_step_erase(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
